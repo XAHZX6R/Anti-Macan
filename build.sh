@@ -4,6 +4,25 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK="${BUILD_WORK_DIR:-$ROOT/.build}"
 DIST="${BUILD_DIST_DIR:-$ROOT/dist}"
+EXPECTED_RELEASE_CERT_SHA256="2c851a305b6d53f676671ed5f922d341925dd96aadd9ed5960ecdfa4f602da23"
+REQUIRE_RELEASE="${REQUIRE_RELEASE_SIGNING:-0}"
+
+for arg in "$@"; do
+  case "$arg" in
+    --release)
+      REQUIRE_RELEASE=1
+      ;;
+    --help|-h)
+      echo "Использование: ./build.sh [--release]"
+      echo "  --release  Строгий режим: только официальный релизный ключ (fail-closed по SHA-256)."
+      exit 0
+      ;;
+    *)
+      echo "ОШИБКА: неизвестный аргумент: $arg" >&2
+      exit 1
+      ;;
+  esac
+done
 
 # Автопоиск совместимого JDK 17/21 для Android build-tools (d8/R8 несовместим с JDK 24+)
 if [[ -z "${JAVA_HOME:-}" ]]; then
@@ -59,7 +78,7 @@ VERSION="${VERSION:-1.0.0}"
 rm -rf "$WORK"
 mkdir -p "$WORK/test_classes" "$WORK/classes" "$WORK/dex" "$WORK/res" "$WORK/gen" "$DIST"
 
-echo "[1/4] Модульные тесты ядра Anti-Macan (-Xlint:all -Werror)..."
+echo "[1/5] Модульные тесты ядра Anti-Macan (-Xlint:all -Werror)..."
 CORE_SOURCES=()
 while IFS= read -r -d '' f; do CORE_SOURCES+=("$f"); done < <(find "$ROOT/src/main/java/com/changan/antimacan/core" -name '*.java' -print0)
 TEST_SOURCES=()
@@ -71,7 +90,18 @@ javac -Xlint:all -Werror -encoding UTF-8 --release 11 \
   "${TEST_SOURCES[@]}"
 java -cp "$WORK/test_classes" com.changan.antimacan.core.AntiMacanCoreTest
 
-echo "[2/4] Компиляция ресурсов aapt2 (v${VERSION})..."
+if [[ -d "$ROOT/installer/test" ]]; then
+  if command -v node >/dev/null 2>&1; then
+    echo "[2/5] Модульные тесты авто-инсталлятора (node --test)..."
+    node --test "$ROOT/installer/test/"*.test.mjs
+  else
+    echo "[2/5] Node.js не найден — тесты авто-инсталлятора пропущены."
+  fi
+else
+  echo "[2/5] Каталог installer/test отсутствует — шаг пропущен."
+fi
+
+echo "[3/5] Компиляция ресурсов aapt2 (v${VERSION})..."
 "$BT/aapt2" compile --dir "$ROOT/src/main/res" -o "$WORK/res/compiled.zip"
 "$BT/aapt2" link \
   -I "$ANDROID_JAR" \
@@ -80,7 +110,7 @@ echo "[2/4] Компиляция ресурсов aapt2 (v${VERSION})..."
   -o "$WORK/base_unaligned.apk" \
   "$WORK/res/compiled.zip"
 
-echo "[3/4] Компиляция Java -> DEX (0 warnings, -Werror)..."
+echo "[4/5] Компиляция Java -> DEX (0 warnings, -Werror)..."
 APP_SOURCES=()
 while IFS= read -r -d '' f; do APP_SOURCES+=("$f"); done < <(find "$ROOT/src/main/java" "$WORK/gen" -name '*.java' -print0)
 
@@ -93,26 +123,48 @@ CLASS_FILES=()
 while IFS= read -r -d '' f; do CLASS_FILES+=("$f"); done < <(find "$WORK/classes" -name '*.class' -print0)
 "$BT/d8" --min-api 26 --lib "$ANDROID_JAR" --output "$WORK/dex" "${CLASS_FILES[@]}"
 
-echo "[4/4] Упаковка, zipalign и подпись APK..."
+echo "[5/5] Упаковка, проверка прав, zipalign и подпись APK..."
 cp "$WORK/base_unaligned.apk" "$WORK/tmp.apk"
 (cd "$WORK/dex" && zip -q "$WORK/tmp.apk" classes.dex)
 "$BT/zipalign" -f 4 "$WORK/tmp.apk" "$WORK/aligned.apk"
 
-KS_PATH="${KEYSTORE_PATH:-$WORK/debug.keystore}"
-KS_PASS="${KEYSTORE_PASS:-android}"
-KEY_ALIAS_NAME="${KEY_ALIAS:-androiddebugkey}"
-KEY_PASS_VAL="${KEY_PASS:-$KS_PASS}"
+if [[ "$REQUIRE_RELEASE" == "1" ]]; then
+  SIGNING_ENV_FILE="${SIGNING_ENV_PATH:-$HOME/.config/antimacan-signing/signing.env}"
+  if [[ -z "${KEYSTORE_PASS:-}" && -f "$SIGNING_ENV_FILE" ]]; then
+    # Тихая загрузка локального конфига подписи без трассировки и вывода значений
+    set +x
+    # shellcheck source=/dev/null
+    source "$SIGNING_ENV_FILE"
+  fi
+  if [[ -z "${KEYSTORE_PATH:-}" || ! -f "$KEYSTORE_PATH" ]]; then
+    echo "ОШИБКА (--release): файл релизного ключа не найден. Проверьте KEYSTORE_PATH или $SIGNING_ENV_FILE." >&2
+    exit 1
+  fi
+  if [[ -z "${KEYSTORE_PASS:-}" || -z "${KEY_ALIAS:-}" ]]; then
+    echo "ОШИБКА (--release): не заданы KEYSTORE_PASS / KEY_ALIAS. Подпись debug-ключом в релизном режиме запрещена." >&2
+    exit 1
+  fi
+  KS_PATH="$KEYSTORE_PATH"
+  KS_PASS="$KEYSTORE_PASS"
+  KEY_ALIAS_NAME="$KEY_ALIAS"
+  KEY_PASS_VAL="${KEY_PASS:-$KS_PASS}"
+else
+  KS_PATH="${KEYSTORE_PATH:-$WORK/debug.keystore}"
+  KS_PASS="${KEYSTORE_PASS:-android}"
+  KEY_ALIAS_NAME="${KEY_ALIAS:-androiddebugkey}"
+  KEY_PASS_VAL="${KEY_PASS:-$KS_PASS}"
 
-if [[ ! -f "$KS_PATH" ]]; then
-  keytool -genkeypair \
-    -keystore "$KS_PATH" \
-    -storepass "$KS_PASS" \
-    -alias "$KEY_ALIAS_NAME" \
-    -keypass "$KEY_PASS_VAL" \
-    -keyalg RSA \
-    -keysize 2048 \
-    -validity 10000 \
-    -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+  if [[ ! -f "$KS_PATH" ]]; then
+    keytool -genkeypair \
+      -keystore "$KS_PATH" \
+      -storepass "$KS_PASS" \
+      -alias "$KEY_ALIAS_NAME" \
+      -keypass "$KEY_PASS_VAL" \
+      -keyalg RSA \
+      -keysize 2048 \
+      -validity 10000 \
+      -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+  fi
 fi
 
 OUT_VERSIONED="$DIST/Anti-Macan-v${VERSION}.apk"
@@ -129,7 +181,34 @@ OUT_LATEST="$DIST/Anti-Macan.apk"
   "$WORK/aligned.apk"
 
 rm -f "${OUT_VERSIONED}.idsig" "${OUT_LATEST}.idsig"
+
+# Fail-closed проверка отсутствия сетевых разрешений в собранном APK
+PERMS="$("$BT/aapt2" dump permissions "$OUT_VERSIONED")"
+if echo "$PERMS" | grep -qiE 'android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|CHANGE_NETWORK_STATE)'; then
+  echo "ОШИБКА БЕЗОПАСНОСТИ: В APK обнаружены сетевые разрешения!" >&2
+  echo "$PERMS" >&2
+  rm -f "$OUT_VERSIONED"
+  exit 1
+fi
+echo "PERMISSION GATE: OK (0 network permissions)"
+
+if [[ "$REQUIRE_RELEASE" == "1" ]]; then
+  ACTUAL_SHA256="$("$BT/apksigner" verify --print-certs "$OUT_VERSIONED" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2)}' | tr -d '[:space:]')"
+  if [[ "$ACTUAL_SHA256" != "$EXPECTED_RELEASE_CERT_SHA256" ]]; then
+    echo "ОШИБКА (--release): SHA-256 сертификата подписи ($ACTUAL_SHA256) не совпадает с официальным релизным ключом ($EXPECTED_RELEASE_CERT_SHA256)!" >&2
+    rm -f "$OUT_VERSIONED"
+    exit 1
+  fi
+  echo "RELEASE SIGNING GATE: OK (cert sha256 verified)"
+fi
+
 cp "$OUT_VERSIONED" "$OUT_LATEST"
+
+if [[ -d "$ROOT/installer/web" ]]; then
+  mkdir -p "$WORK/web_preview"
+  cp "$ROOT/installer/web/"* "$WORK/web_preview/"
+  cp "$OUT_VERSIONED" "$WORK/web_preview/Anti-Macan.apk"
+fi
 
 if command -v shasum >/dev/null 2>&1; then
   (cd "$DIST" && shasum -a 256 "Anti-Macan-v${VERSION}.apk" > "Anti-Macan-v${VERSION}.apk.sha256")

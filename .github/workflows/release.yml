@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Тег релиза (например, v1.2.0)'
+        description: 'Тег релиза (например, v1.3.0)'
         required: true
-        default: 'v1.2.0'
+        default: 'v1.3.0'
 
 permissions:
   contents: write
 
 jobs:
-  publish-apk:
-    name: Build & Publish GitHub Release
+  verify-and-release:
+    name: Verify & Publish Release (Fail-Closed Signing)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -30,12 +30,56 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Test & Build APK
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Privacy & CSP Gate
+        run: |
+          chmod +x ./scripts/privacy-gate.sh
+          ./scripts/privacy-gate.sh
+
+      - name: Detect Release Signing Secret
+        id: signing
+        env:
+          HAS_KS: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+          HAS_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS != '' }}
+          HAS_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS != '' }}
+        run: |
+          if [[ "$HAS_KS" == "true" && "$HAS_PASS" == "true" && "$HAS_ALIAS" == "true" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "ВНИМАНИЕ: Секреты релизной подписи не загружены в GitHub Secrets."
+            echo "Публикация APK пропущена во избежание подмены подписи debug-ключом."
+            echo "Соберите и загрузите подписанный APK локально: ./build.sh --release"
+          fi
+
+      - name: Build Signed Release APK
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RELEASE_KEY_PASS }}
+        run: |
+          KS_TMP="$RUNNER_TEMP/release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS_TMP"
+          chmod 600 "$KS_TMP"
+          trap 'rm -f "$KS_TMP"' EXIT
+          chmod +x ./build.sh
+          KEYSTORE_PATH="$KS_TMP" ./build.sh --release
+
+      - name: Run Tests Only (No Release Key in Cloud)
+        if: steps.signing.outputs.enabled != 'true'
         run: |
           chmod +x ./build.sh
           ./build.sh
+          rm -rf dist/*.apk dist/*.sha256
 
       - name: Extract Release Notes from CHANGELOG.md
+        if: steps.signing.outputs.enabled == 'true'
         id: notes
         run: |
           TAG_NAME="${GITHUB_REF_NAME}"
@@ -52,12 +96,13 @@ jobs:
             ' CHANGELOG.md > "$NOTES_FILE"
           fi
           if [[ ! -s "$NOTES_FILE" ]]; then
-            echo "Готовый к установке APK **Анти-Макан ${TAG_NAME}** для Android-смартфонов и автомобильных головных устройств (Android 8.0+)." > "$NOTES_FILE"
+            echo "Релиз **Анти-Макан ${TAG_NAME}** (подписан официальным ключом проекта)." > "$NOTES_FILE"
           fi
           echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "notes_file=${NOTES_FILE}" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
+        if: steps.signing.outputs.enabled == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.notes.outputs.tag }}

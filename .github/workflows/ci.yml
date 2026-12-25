@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   test-and-build:
-    name: Unit Tests & APK Build
+    name: Unit Tests, Privacy Gate & APK Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -25,15 +25,25 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Run Unit Tests & Build Signed APK
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run Privacy & CSP Gate
+        run: |
+          chmod +x ./scripts/privacy-gate.sh
+          ./scripts/privacy-gate.sh
+
+      - name: Run Unit Tests & Build APK (Debug CI Verification)
         run: |
           chmod +x ./build.sh
           ./build.sh
 
-      - name: Upload APK Artifact
+      - name: Upload CI Verification APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Anti-Macan-APK
+          name: Anti-Macan-CI-APK
           path: |
             dist/Anti-Macan-v*.apk
             dist/Anti-Macan-v*.apk.sha256
