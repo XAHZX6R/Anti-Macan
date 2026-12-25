@@ -1,5 +1,8 @@
 package com.changan.antimacan.core;
 
+import java.util.List;
+import java.util.Locale;
+
 /**
  * Расчёт адаптивной раскладки и темы «Анти-Макан»:
  * - двухколоночная приборная панель для автомобильных ГУ (1920x720, 1280x720), планшетов и горизонтального режима;
@@ -9,6 +12,7 @@ package com.changan.antimacan.core;
 public final class UiLayoutAdvisor {
     public static final int TABLET_MIN_WIDTH_DP = 680;
     public static final int LANDSCAPE_MIN_WIDTH_DP = 560;
+    public static final int MOBILE_COLLAPSED_ARTIST_LIMIT = 12;
 
     private UiLayoutAdvisor() {
     }
@@ -42,6 +46,37 @@ public final class UiLayoutAdvisor {
 
     public static String hiddenSettingsButtonLabel(boolean carHeadUnit) {
         return carHeadUnit ? "Меню скрыто на ГУ?" : "Настройки скрыты?";
+    }
+
+    /**
+     * Форматирует компактный подзаголовок главной клавиши для любого размера блок-листа (включая 100+ артистов).
+     */
+    public static String formatActiveFilterSubtitle(List<String> artists) {
+        if (artists == null || artists.isEmpty()) {
+            return "Добавьте исполнителя в блок-лист";
+        }
+        String first = artists.get(0) == null ? "" : artists.get(0).trim();
+        if (artists.size() == 1) {
+            return "В блоке: " + truncateName(first, 26) + "  ·  мгновенный пропуск";
+        }
+        if (artists.size() == 2) {
+            String second = artists.get(1) == null ? "" : artists.get(1).trim();
+            if (first.length() + second.length() <= 22) {
+                return "В блоке: " + first + ", " + second + "  ·  0 мс скип";
+            }
+        }
+        return "В блоке: " + truncateName(first, 18) + " и ещё " + (artists.size() - 1) + "  ·  0 мс скип";
+    }
+
+    private static String truncateName(String value, int maxLen) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        if (trimmed.length() <= maxLen) {
+            return trimmed;
+        }
+        return trimmed.substring(0, Math.max(1, maxLen - 1)).trim() + "…";
     }
 
     public static boolean resolveDarkTheme(
@@ -78,7 +113,7 @@ public final class UiLayoutAdvisor {
     public static String formatOdometer(int count) {
         int safe = Math.max(0, Math.min(count, 999999));
         if (safe < 1000) {
-            return String.format(java.util.Locale.ROOT, "%03d", safe);
+            return String.format(Locale.ROOT, "%03d", safe);
         }
         return Integer.toString(safe);
     }

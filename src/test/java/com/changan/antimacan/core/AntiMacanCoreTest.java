@@ -260,6 +260,32 @@ public final class AntiMacanCoreTest {
         assertEquals("Автозапуск со стартом ГУ и удержание в фоне", UiLayoutAdvisor.autostartLabel(true), "Подпись на ГУ");
         assertEquals("Настройки скрыты?", UiLayoutAdvisor.hiddenSettingsButtonLabel(false), "Кнопка на смартфоне");
         assertEquals("Меню скрыто на ГУ?", UiLayoutAdvisor.hiddenSettingsButtonLabel(true), "Кнопка на ГУ");
+
+        // Подзаголовок главной клавиши для 0, 1, 2 и 100 исполнителей
+        assertEquals("Добавьте исполнителя в блок-лист",
+                UiLayoutAdvisor.formatActiveFilterSubtitle(Collections.emptyList()), "0 артистов");
+        assertEquals("В блоке: MACAN  ·  мгновенный пропуск",
+                UiLayoutAdvisor.formatActiveFilterSubtitle(Collections.singletonList("MACAN")), "1 артист");
+        assertEquals("В блоке: MACAN, Егор Крид  ·  0 мс скип",
+                UiLayoutAdvisor.formatActiveFilterSubtitle(Arrays.asList("MACAN", "Егор Крид")), "2 коротких артиста");
+        assertEquals("В блоке: Очень длинное имя… и ещё 1  ·  0 мс скип",
+                UiLayoutAdvisor.formatActiveFilterSubtitle(Arrays.asList("Очень длинное имя исполнителя", "Второй исполнитель")),
+                "2 длинных артиста не ломают счётчик");
+
+        // Проверка работы на списке из 100 синтетических исполнителей
+        AntiMacanConfig big = AntiMacanConfig.defaults();
+        for (int i = 2; i <= 100; i++) {
+            big = big.addArtist(String.format(java.util.Locale.ROOT, "FAKE_Artist_%03d", i));
+        }
+        assertEquals(100, big.getBlockedArtists().size(), "100 уникальных исполнителей в блок-листе");
+        assertEquals("В блоке: MACAN и ещё 99  ·  0 мс скип",
+                UiLayoutAdvisor.formatActiveFilterSubtitle(big.getBlockedArtists()), "Подпись на кнопке для 100 артистов");
+        assertEquals("FAKE_Artist_100",
+                ArtistBlockMatcher.findMatchedArtist(big.getBlockedArtists(), "fake_artist_100", "", "", "Test"),
+                "Матч 100-го исполнителя в блок-листе");
+        assertEquals(100, AntiMacanConfig.fromMap(big.toMap()).getBlockedArtists().size(),
+                "Сериализация/восстановление 100 исполнителей");
+        assertEquals(12, UiLayoutAdvisor.MOBILE_COLLAPSED_ARTIST_LIMIT, "Лимит свёрнутого списка на смартфоне");
     }
 
     private static void testThemeModePersistenceAndUndoInsert() {

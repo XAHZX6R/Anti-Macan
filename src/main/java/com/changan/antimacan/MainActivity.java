@@ -61,6 +61,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     private String pendingUndoName = null;
     private int pendingUndoIndex = -1;
     private boolean adbFallbackExpanded = false;
+    private boolean mobileListExpanded = false;
     private int lastDisplayedSkipped = -1;
     private boolean lastAccessGranted = true;
     private boolean lastServiceConnected = false;
@@ -86,6 +87,9 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     private Button addOrSaveBtn;
     private LinearLayout undoBar;
     private TextView undoMessageView;
+    private TextView editHintView;
+    private ScrollView listScrollView;
+    private Button expandListBtn;
     private FlowChipLayout chipContainer;
     private TextView emptyListHint;
     private CheckBox autostartCheck;
@@ -630,7 +634,15 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
         panel.addView(undoBar, undoLp);
 
-        // Прокручиваемое облако чипов артистов
+        // Подсказка прямо над списком исполнителей (без технических слов вроде «чип»)
+        editHintView = new TextView(this);
+        editHintView.setText("Нажмите на исполнителя, чтобы изменить  ·  × — удалить");
+        editHintView.setTextColor(tokens.textSecondary);
+        editHintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        editHintView.setPadding(dp(2), dp(10), dp(2), dp(6));
+        panel.addView(editHintView);
+
+        // Прокручиваемый список исполнителей
         chipContainer = new FlowChipLayout(this, dp(8), dp(8));
         emptyListHint = new TextView(this);
         emptyListHint.setText("Блок-лист пуст — фильтр пропускает всю музыку. Добавьте исполнителя выше или нажмите «Сброс: MACAN».");
@@ -639,19 +651,31 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         emptyListHint.setPadding(dp(2), dp(10), dp(2), dp(10));
         emptyListHint.setVisibility(View.GONE);
 
+        expandListBtn = makeOutlineButton("Показать все");
+        expandListBtn.setVisibility(View.GONE);
+        expandListBtn.setOnClickListener(v -> {
+            mobileListExpanded = !mobileListExpanded;
+            renderConfigState();
+        });
+        LinearLayout.LayoutParams expLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        expLp.topMargin = dp(10);
+
         LinearLayout listBody = new LinearLayout(this);
         listBody.setOrientation(LinearLayout.VERTICAL);
-        listBody.setPadding(0, dp(12), 0, dp(8));
+        listBody.setPadding(0, dp(4), 0, dp(8));
         listBody.addView(emptyListHint);
         listBody.addView(chipContainer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        listBody.addView(expandListBtn, expLp);
 
         if (twoColumn) {
-            ScrollView scroll = new ScrollView(this);
-            scroll.addView(listBody);
-            panel.addView(scroll, new LinearLayout.LayoutParams(
+            listScrollView = new ScrollView(this);
+            listScrollView.addView(listBody);
+            panel.addView(listScrollView, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         } else {
+            listScrollView = null;
             panel.addView(listBody, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
@@ -680,14 +704,71 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         });
         panel.addView(autostartCheck);
 
-        TextView matchNote = new TextView(this);
-        matchNote.setText("Тап по чипу — изменить. Ловит любой регистр, Макан/MACAN, гомоглифы и feat.");
-        matchNote.setTextColor(tokens.textSecondary);
-        matchNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        matchNote.setPadding(dp(2), dp(6), dp(2), 0);
-        panel.addView(matchNote);
+        // Некликабельный промо-баннер возможностей фильтра
+        LinearLayout promoBanner = buildCapabilitiesBanner();
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pbLp.topMargin = dp(10);
+        panel.addView(promoBanner, pbLp);
 
         return panel;
+    }
+
+    private LinearLayout buildCapabilitiesBanner() {
+        LinearLayout banner = new LinearLayout(this);
+        banner.setOrientation(LinearLayout.VERTICAL);
+        banner.setClickable(false);
+        banner.setFocusable(false);
+        banner.setPadding(dp(12), dp(10), dp(12), dp(10));
+        banner.setBackground(roundedBox(tokens.inputBg, tokens.panelHighlight, 12, 1));
+
+        FlowChipLayout badges = new FlowChipLayout(this, dp(6), dp(6));
+        badges.setClickable(false);
+        badges.setFocusable(false);
+        badges.addView(makeSpecPill("ЛЮБОЙ РЕГИСТР", true));
+        badges.addView(makeSpecPill("RU / EN РАСКЛАДКА", false));
+        badges.addView(makeSpecPill("СОЛО И FEAT.", false));
+        banner.addView(badges, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView desc = new TextView(this);
+        desc.setText("Достаточно добавить имя один раз — фильтр сам распознает MACAN, Macan, Макан, похожие буквы и совместные треки.");
+        desc.setTextColor(tokens.textSecondary);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        desc.setLineSpacing(0f, 1.18f);
+        desc.setPadding(dp(2), dp(7), dp(2), 0);
+        banner.addView(desc);
+        return banner;
+    }
+
+    private View makeSpecPill(String text, boolean withDot) {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setClickable(false);
+        pill.setFocusable(false);
+        pill.setPadding(dp(7), dp(3), dp(7), dp(3));
+        pill.setBackground(roundedBox(tokens.panelBg, tokens.panelHighlight, 6, 1));
+
+        if (withDot) {
+            View dot = new View(this);
+            GradientDrawable d = new GradientDrawable();
+            d.setShape(GradientDrawable.OVAL);
+            d.setColor(tokens.signalActive);
+            dot.setBackground(d);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(5), dp(5));
+            dlp.rightMargin = dp(5);
+            pill.addView(dot, dlp);
+        }
+
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(withDot ? tokens.textPrimary : tokens.textSecondary);
+        tv.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        tv.setLetterSpacing(0.05f);
+        pill.addView(tv);
+        return pill;
     }
 
     private void onSubmitArtistInput() {
@@ -697,16 +778,22 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             return;
         }
         clearUndoBanner();
+        boolean addedNew = false;
         if (editingIndex >= 0 && editingIndex < config.getBlockedArtists().size()) {
             config = config.replaceArtist(editingIndex, typed);
             editingIndex = -1;
         } else {
+            int beforeSize = config.getBlockedArtists().size();
             config = config.addArtist(typed);
+            addedNew = config.getBlockedArtists().size() > beforeSize;
         }
         artistInput.setText("");
         hideKeyboard();
         PrefsRepo.save(this, config);
         renderConfigState();
+        if (addedNew && listScrollView != null) {
+            listScrollView.post(() -> listScrollView.fullScroll(View.FOCUS_DOWN));
+        }
         MediaWatchListenerService.triggerImmediateCheck();
     }
 
@@ -732,15 +819,58 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             themeBtn.setText(twoColumn ? ("Тема: " + config.getThemeMode().labelRu()) : config.getThemeMode().labelRu());
         }
 
+        if (editHintView != null) {
+            if (artists.isEmpty()) {
+                editHintView.setVisibility(View.GONE);
+            } else if (editingIndex >= 0 && editingIndex < artists.size()) {
+                editHintView.setVisibility(View.VISIBLE);
+                editHintView.setTextColor(tokens.signalActive);
+                editHintView.setText("Редактирование «" + artists.get(editingIndex)
+                        + "» — сохраните выше или нажмите на него снова для отмены");
+            } else {
+                editHintView.setVisibility(View.VISIBLE);
+                editHintView.setTextColor(tokens.textSecondary);
+                editHintView.setText("Нажмите на исполнителя, чтобы изменить  ·  × — удалить");
+            }
+        }
+
         if (chipContainer != null) {
             chipContainer.removeAllViews();
             if (artists.isEmpty()) {
                 emptyListHint.setVisibility(View.VISIBLE);
+                if (expandListBtn != null) {
+                    expandListBtn.setVisibility(View.GONE);
+                }
             } else {
                 emptyListHint.setVisibility(View.GONE);
                 int chipH = UiLayoutAdvisor.recommendedChipHeightDp(twoColumn);
-                for (int i = 0; i < artists.size(); i++) {
-                    chipContainer.addView(buildArtistChip(i, artists.get(i), chipH));
+                boolean shouldCollapse = !twoColumn
+                        && !mobileListExpanded
+                        && editingIndex < UiLayoutAdvisor.MOBILE_COLLAPSED_ARTIST_LIMIT
+                        && artists.size() > UiLayoutAdvisor.MOBILE_COLLAPSED_ARTIST_LIMIT;
+                if (shouldCollapse) {
+                    int headCount = UiLayoutAdvisor.MOBILE_COLLAPSED_ARTIST_LIMIT - 1;
+                    for (int i = 0; i < headCount; i++) {
+                        chipContainer.addView(buildArtistChip(i, artists.get(i), chipH));
+                    }
+                    int lastIdx = artists.size() - 1;
+                    chipContainer.addView(buildArtistChip(lastIdx, artists.get(lastIdx), chipH));
+                    if (expandListBtn != null) {
+                        expandListBtn.setText("Показать все (" + artists.size() + ")");
+                        expandListBtn.setVisibility(View.VISIBLE);
+                    }
+                } else {
+                    for (int i = 0; i < artists.size(); i++) {
+                        chipContainer.addView(buildArtistChip(i, artists.get(i), chipH));
+                    }
+                    if (expandListBtn != null) {
+                        if (!twoColumn && artists.size() > UiLayoutAdvisor.MOBILE_COLLAPSED_ARTIST_LIMIT) {
+                            expandListBtn.setText("Свернуть список");
+                            expandListBtn.setVisibility(View.VISIBLE);
+                        } else {
+                            expandListBtn.setVisibility(View.GONE);
+                        }
+                    }
                 }
             }
         }
@@ -821,9 +951,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             badge = "ОЖИДАНИЕ";
         } else {
             headline = "ФИЛЬТР ВКЛЮЧЁН";
-            String first = artists.get(0);
-            String extra = artists.size() > 1 ? " (+" + (artists.size() - 1) + ")" : "";
-            subtitle = "В блоке: " + first + extra + "  ·  мгновенный пропуск";
+            subtitle = UiLayoutAdvisor.formatActiveFilterSubtitle(artists);
             badge = "НА ДЕЖУРСТВЕ";
         }
         rockerView.setState(on, lastAccessGranted, headline, subtitle, badge);
@@ -850,6 +978,13 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         label.setPadding(0, dp(8), dp(10), dp(8));
         label.setContentDescription("Изменить исполнителя " + name);
         label.setOnClickListener(v -> {
+            if (editingIndex == idx) {
+                editingIndex = -1;
+                artistInput.setText("");
+                hideKeyboard();
+                renderConfigState();
+                return;
+            }
             editingIndex = idx;
             artistInput.setText(name);
             artistInput.setSelection(artistInput.getText().length());

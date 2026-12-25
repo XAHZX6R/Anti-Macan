@@ -1,8 +1,6 @@
 name: Deploy WebADB Installer (GitHub Pages)
 
 on:
-  release:
-    types: [ published ]
   push:
     branches: [ main ]
     paths:
