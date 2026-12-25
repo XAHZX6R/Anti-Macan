@@ -1,0 +1,25 @@
+# Сборка и артефакты
+.build/
+build/
+dist/
+out/
+*.apk
+*.idsig
+*.dex
+*.class
+
+# Ключи подписи (никогда не коммитить)
+*.jks
+*.keystore
+*.pem
+*.pk8
+*.key
+*.env*
+!.env.example
+
+# IDE и ОС
+.idea/
+.gradle/
+local.properties
+.DS_Store
+Thumbs.db
