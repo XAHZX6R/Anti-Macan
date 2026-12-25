@@ -1,20 +1,29 @@
 package com.changan.antimacan;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
@@ -27,53 +36,68 @@ import android.widget.Toast;
 import com.changan.antimacan.core.AntiMacanConfig;
 import com.changan.antimacan.core.ArtistBlockMatcher;
 import com.changan.antimacan.core.UiLayoutAdvisor;
+import com.changan.antimacan.core.UiThemeTokens;
+import com.changan.antimacan.ui.FlowChipLayout;
+import com.changan.antimacan.ui.TactileRockerView;
 import java.util.List;
 
 /**
- * Адаптивный интерфейс «Анти-Макан» для автомобильных ГУ (1920x720 / 1280x720) и Android-смартфонов:
- * - в горизонтальном режиме ГУ/планшета: две карточки рядом (слева огромный тумблер, справа список артистов);
- * - в портретном режиме смартфона: вертикальная прокручиваемая раскладка одной колонкой.
+ * Интерфейс «Анти-Макан» v1.3.0 (стиль 1A — тактильный прибор Braun / Teenage Engineering).
+ * - На экранах автомагнитол ГУ (1920x720 / 1280x720) и планшетах: две сбалансированные панели, ночная тема по умолчанию.
+ * - На смартфонах в портрете: одна вертикальная колонка, авто-переключение День/Ночь по теме ОС.
+ * - Чистая Java без внешних зависимостей, 0 сетевых разрешений, полная поддержка клавиатуры/DPAD и reduced motion.
  */
 public final class MainActivity extends Activity implements MediaWatchListenerService.LiveUiListener {
-    private static final int COLOR_BG = Color.parseColor("#0B0F14");
-    private static final int COLOR_CARD = Color.parseColor("#151B23");
-    private static final int COLOR_BORDER = Color.parseColor("#2D3642");
-    private static final int COLOR_ON_BG = Color.parseColor("#198754");
-    private static final int COLOR_ON_STROKE = Color.parseColor("#3DD598");
-    private static final int COLOR_OFF_BG = Color.parseColor("#262E38");
-    private static final int COLOR_OFF_STROKE = Color.parseColor("#4B5563");
-    private static final int COLOR_ACCENT = Color.parseColor("#2F81F7");
-    private static final int COLOR_DANGER = Color.parseColor("#8B2635");
-    private static final int COLOR_TEXT = Color.parseColor("#F0F6FC");
-    private static final int COLOR_MUTED = Color.parseColor("#8B949E");
-    private static final int COLOR_WARN = Color.parseColor("#E3B341");
+    private static final String ADB_LISTENER_CMD =
+            "adb shell cmd notification allow_listener com.changan.antimacan/com.changan.antimacan.MediaWatchListenerService";
+    private static final long UNDO_TIMEOUT_MS = 5000L;
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable hideUndoRunnable = this::clearUndoBanner;
 
     private AntiMacanConfig config;
+    private UiThemeTokens tokens = UiThemeTokens.dark();
     private int editingIndex = -1;
+    private String pendingUndoName = null;
+    private int pendingUndoIndex = -1;
+    private boolean adbFallbackExpanded = false;
+    private int lastDisplayedSkipped = -1;
+    private boolean lastAccessGranted = true;
+    private boolean lastServiceConnected = false;
+    private String lastSourceBadge = "ЭФИР";
+    private String lastTrackLine = "Эфир тихий — включите музыку в плеере или по Bluetooth";
+    private boolean lastIsPlaying = false;
 
-    private LinearLayout hugeToggleBox;
-    private TextView hugeToggleStateText;
-    private TextView hugeToggleSubText;
-    private TextView accessWarningBanner;
-    private TextView nowPlayingView;
-    private TextView skippedCounterView;
-    private TextView lastSkippedView;
-    private CheckBox autostartCheck;
+    private View serviceDotView;
+    private TextView serviceStatusText;
+    private Button themeBtn;
 
+    private LinearLayout accessCard;
+    private LinearLayout adbHelpBox;
+    private TactileRockerView rockerView;
+
+    private TextView oledSourceBadge;
+    private TextView oledTrackView;
+    private TextView oledOdometerView;
+    private TextView oledLastSkipView;
+
+    private TextView blocklistCountView;
     private EditText artistInput;
     private Button addOrSaveBtn;
-    private LinearLayout artistListContainer;
+    private LinearLayout undoBar;
+    private TextView undoMessageView;
+    private FlowChipLayout chipContainer;
+    private TextView emptyListHint;
+    private CheckBox autostartCheck;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         config = PrefsRepo.load(this);
         PrefsRepo.save(this, config);
+        lastDisplayedSkipped = config.getSkippedCount();
         AntiMacanBootService.syncAutostartState(this);
-        setContentView(buildLayout());
-        renderConfigState();
+        rebuildUi(null);
     }
 
     @Override
@@ -81,6 +105,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         super.onResume();
         MediaWatchListenerService.setUiListener(this, this);
         MediaWatchListenerService.triggerImmediateCheck();
+        renderDynamicState();
     }
 
     @Override
@@ -90,16 +115,16 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     }
 
     @Override
+    protected void onDestroy() {
+        uiHandler.removeCallbacks(hideUndoRunnable);
+        super.onDestroy();
+    }
+
+    @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        String draft = artistInput != null && artistInput.getText() != null
-                ? artistInput.getText().toString() : "";
-        setContentView(buildLayout());
-        if (!draft.isEmpty() && artistInput != null) {
-            artistInput.setText(draft);
-            artistInput.setSelection(draft.length());
-        }
-        renderConfigState();
+        String draft = currentInputDraft();
+        rebuildUi(draft);
         MediaWatchListenerService.setUiListener(this, this);
     }
 
@@ -108,122 +133,536 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             final String nowPlayingText,
             final String lastSkipText,
             final int skippedCount,
-            final boolean accessGranted
-    ) {
+            final boolean accessGranted) {
+        onRichStateUpdated(
+                lastSourceBadge,
+                nowPlayingText,
+                lastIsPlaying,
+                lastSkipText,
+                skippedCount,
+                accessGranted,
+                MediaWatchListenerService.isConnectedLive());
+    }
+
+    @Override
+    public void onRichStateUpdated(
+            final String sourceBadge,
+            final String trackTitle,
+            final boolean isPlaying,
+            final String lastSkipText,
+            final int skippedCount,
+            final boolean accessGranted,
+            final boolean serviceConnected) {
         uiHandler.post(() -> {
             config = PrefsRepo.load(this);
-            nowPlayingView.setText(nowPlayingText);
-            lastSkippedView.setText(lastSkipText);
-            skippedCounterView.setText("Отбито треков: " + skippedCount);
-            accessWarningBanner.setVisibility(accessGranted ? View.GONE : View.VISIBLE);
+            lastSourceBadge = (sourceBadge == null || sourceBadge.trim().isEmpty()) ? "ЭФИР" : sourceBadge.trim();
+            lastTrackLine = (trackTitle == null || trackTitle.trim().isEmpty())
+                    ? "Эфир тихий — включите музыку в плеере или по Bluetooth"
+                    : trackTitle.trim();
+            lastIsPlaying = isPlaying;
+            lastAccessGranted = accessGranted;
+            lastServiceConnected = serviceConnected;
+            if (skippedCount != lastDisplayedSkipped && lastDisplayedSkipped >= 0) {
+                pulseOdometer();
+            }
+            lastDisplayedSkipped = skippedCount;
+            renderDynamicState(lastSkipText, skippedCount);
         });
     }
 
-    private View buildLayout() {
+    private String currentInputDraft() {
+        return artistInput != null && artistInput.getText() != null
+                ? artistInput.getText().toString()
+                : "";
+    }
+
+    private void rebuildUi(String draft) {
         Configuration resCfg = getResources().getConfiguration();
-        int widthDp = resCfg.screenWidthDp;
-        int heightDp = resCfg.screenHeightDp;
-        boolean twoColumn = UiLayoutAdvisor.isTwoColumnDashboard(widthDp, heightDp);
-        int toggleHeightDp = UiLayoutAdvisor.recommendedToggleHeightDp(twoColumn, heightDp);
+        boolean twoColumn = UiLayoutAdvisor.isTwoColumnDashboard(resCfg.screenWidthDp, resCfg.screenHeightDp);
+        boolean systemNight = (resCfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        boolean useDark = UiLayoutAdvisor.resolveDarkTheme(config.getThemeMode(), systemNight, twoColumn);
+        tokens = UiThemeTokens.resolve(useDark);
 
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(twoColumn ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        container.setBackgroundColor(COLOR_BG);
-        int padH = dp(twoColumn ? 20 : 14);
-        int padV = dp(twoColumn ? 16 : 14);
-        container.setPadding(padH, padV, padH, padV);
+        applySystemBarAppearance(tokens);
+        setContentView(buildRootLayout(resCfg, twoColumn));
 
-        // ── КАРТОЧКА 1: ОГРОМНЫЙ ТУМБЛЕР ──
-        LinearLayout leftCard = makeCard();
-        if (twoColumn) {
-            LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1.05f);
-            leftLp.rightMargin = dp(16);
-            leftCard.setLayoutParams(leftLp);
-        } else {
-            LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            leftLp.bottomMargin = dp(14);
-            leftCard.setLayoutParams(leftLp);
+        if (draft != null && !draft.isEmpty() && artistInput != null) {
+            artistInput.setText(draft);
+            artistInput.setSelection(draft.length());
         }
-        leftCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        lastAccessGranted = MediaWatchListenerService.isNotificationAccessGranted(this);
+        lastServiceConnected = MediaWatchListenerService.isConnectedLive();
+        renderConfigState();
+        renderDynamicState(config.getLastSkippedInfo(), config.getSkippedCount());
+    }
 
-        TextView appTitle = new TextView(this);
-        appTitle.setText("АНТИ-МАКАН • ФИЛЬТР ИСПОЛНИТЕЛЕЙ");
-        appTitle.setTextColor(COLOR_TEXT);
-        appTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, twoColumn ? 20 : 18);
-        appTitle.setGravity(Gravity.CENTER);
-        leftCard.addView(appTitle);
+    @SuppressWarnings("deprecation")
+    private void applySystemBarAppearance(UiThemeTokens t) {
+        try {
+            Window w = getWindow();
+            if (w == null) {
+                return;
+            }
+            w.setStatusBarColor(t.chassisBg);
+            w.setNavigationBarColor(t.chassisBg);
+            View decor = w.getDecorView();
+            if (decor != null) {
+                int flags = decor.getSystemUiVisibility();
+                if (t.dark) {
+                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    }
+                } else {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    }
+                }
+                decor.setSystemUiVisibility(flags);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
 
-        accessWarningBanner = new TextView(this);
-        accessWarningBanner.setText("⚠ Нажмите сюда один раз, чтобы разрешить чтение медиасессий");
-        accessWarningBanner.setTextColor(COLOR_WARN);
-        accessWarningBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        accessWarningBanner.setGravity(Gravity.CENTER);
-        accessWarningBanner.setPadding(dp(12), dp(8), dp(12), dp(8));
-        accessWarningBanner.setVisibility(View.GONE);
-        accessWarningBanner.setOnClickListener(v -> {
-            try {
-                startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-            } catch (Throwable ignored) {
+    private View buildRootLayout(Configuration resCfg, boolean twoColumn) {
+        int padH = dp(twoColumn ? 20 : 14);
+        int padV = dp(twoColumn ? 14 : 12);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(tokens.chassisBg);
+        root.setPadding(padH, padV, padH, padV);
+
+        root.addView(buildTopBar(twoColumn), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(twoColumn ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, twoColumn ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT, twoColumn ? 1f : 0f);
+        bodyLp.topMargin = dp(twoColumn ? 12 : 10);
+
+        View controlPanel = buildControlPanel(resCfg, twoColumn);
+        View listPanel = buildBlocklistPanel(twoColumn);
+
+        if (twoColumn) {
+            LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.08f);
+            leftLp.rightMargin = dp(14);
+            body.addView(controlPanel, leftLp);
+
+            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.92f);
+            body.addView(listPanel, rightLp);
+            root.addView(body, bodyLp);
+            return root;
+        }
+
+        LinearLayout.LayoutParams topCardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        topCardLp.bottomMargin = dp(12);
+        body.addView(controlPanel, topCardLp);
+
+        body.addView(listPanel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(body, bodyLp);
+
+        ScrollView outerScroll = new ScrollView(this);
+        outerScroll.setBackgroundColor(tokens.chassisBg);
+        outerScroll.setFillViewport(true);
+        outerScroll.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return outerScroll;
+    }
+
+    private View buildTopBar(boolean twoColumn) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(4), dp(2), dp(4), dp(2));
+
+        // Малый аппаратный логотип + название
+        View mark = new View(this);
+        GradientDrawable markBg = new GradientDrawable();
+        markBg.setShape(GradientDrawable.RECTANGLE);
+        markBg.setCornerRadius(dp(3));
+        markBg.setColor(tokens.signalActive);
+        mark.setBackground(markBg);
+        LinearLayout.LayoutParams markLp = new LinearLayout.LayoutParams(dp(10), dp(18));
+        markLp.rightMargin = dp(10);
+        bar.addView(mark, markLp);
+
+        TextView title = new TextView(this);
+        title.setText("АНТИ-МАКАН");
+        title.setTextColor(tokens.textPrimary);
+        title.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, twoColumn ? 19 : 17);
+        title.setLetterSpacing(0.02f);
+        bar.addView(title);
+
+        View spacer = new View(this);
+        bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        // Индикатор работы слушателя
+        LinearLayout statusPill = new LinearLayout(this);
+        statusPill.setOrientation(LinearLayout.HORIZONTAL);
+        statusPill.setGravity(Gravity.CENTER_VERTICAL);
+        statusPill.setPadding(dp(10), dp(6), dp(10), dp(6));
+        statusPill.setBackground(roundedBox(tokens.panelBg, tokens.panelHighlight, 999, 1));
+
+        serviceDotView = new View(this);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        dotLp.rightMargin = dp(7);
+        statusPill.addView(serviceDotView, dotLp);
+
+        serviceStatusText = new TextView(this);
+        serviceStatusText.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        serviceStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        serviceStatusText.setLetterSpacing(0.05f);
+        statusPill.addView(serviceStatusText);
+
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pillLp.rightMargin = dp(8);
+        bar.addView(statusPill, pillLp);
+
+        themeBtn = makeOutlineButton(twoColumn ? ("Тема: " + config.getThemeMode().labelRu()) : config.getThemeMode().labelRu());
+        themeBtn.setContentDescription("Переключить тему, сейчас " + config.getThemeMode().labelRu());
+        themeBtn.setOnClickListener(v -> {
+            config = config.nextThemeMode();
+            PrefsRepo.save(this, config);
+            rebuildUi(currentInputDraft());
+        });
+        bar.addView(themeBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+
+        return bar;
+    }
+
+    private View buildControlPanel(Configuration resCfg, boolean twoColumn) {
+        LinearLayout panel = makePanel();
+
+        // 1. Онбординг выдачи доступа в 1 шаг (+ fallback для скрытых настроек ГУ)
+        accessCard = buildAccessCard();
+        LinearLayout.LayoutParams accLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        accLp.bottomMargin = dp(12);
+        panel.addView(accessCard, accLp);
+
+        // 2. Главная тактильная клавиша-рокер
+        rockerView = new TactileRockerView(this);
+        rockerView.setTheme(tokens);
+        rockerView.setCompact(!twoColumn || resCfg.screenHeightDp < 440);
+        rockerView.setOnClickListener(v -> {
+            config = config.withEnabled(!config.isEnabled());
+            PrefsRepo.save(this, config);
+            renderConfigState();
+            renderDynamicState(config.getLastSkippedInfo(), config.getSkippedCount());
+            MediaWatchListenerService.triggerImmediateCheck();
+        });
+
+        int rockerHeightDp = UiLayoutAdvisor.recommendedToggleHeightDp(twoColumn, resCfg.screenHeightDp);
+        if (twoColumn) {
+            LinearLayout.LayoutParams rockerLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            rockerLp.bottomMargin = dp(12);
+            panel.addView(rockerView, rockerLp);
+        } else {
+            LinearLayout.LayoutParams rockerLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(rockerHeightDp));
+            rockerLp.bottomMargin = dp(12);
+            panel.addView(rockerView, rockerLp);
+        }
+
+        // 3. Контрастное тёмное OLED-табло эфира и одометр срабатываний
+        panel.addView(buildOledMonitor(twoColumn), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return panel;
+    }
+
+    private LinearLayout buildAccessCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(roundedBox(tokens.amberWarnBg, tokens.amberWarnBorder, 14, 1));
+        card.setVisibility(View.GONE);
+
+        TextView head = new TextView(this);
+        head.setText("Шаг 1 из 1: нужен доступ к медиасессиям");
+        head.setTextColor(tokens.amberWarn);
+        head.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        card.addView(head);
+
+        TextView desc = new TextView(this);
+        desc.setText("Без него Android не показывает текущий трек. Личные уведомления и сообщения не читаются.");
+        desc.setTextColor(tokens.textPrimary);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        desc.setPadding(0, dp(3), 0, dp(10));
+        card.addView(desc);
+
+        LinearLayout actionsRow = new LinearLayout(this);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button grantBtn = makeAccentButton("Разрешить доступ");
+        grantBtn.setOnClickListener(v -> openNotificationAccessSettings());
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+        gLp.rightMargin = dp(8);
+        actionsRow.addView(grantBtn, gLp);
+
+        Button hiddenMenuBtn = makeOutlineButton("Меню скрыто на ГУ?");
+        hiddenMenuBtn.setOnClickListener(v -> {
+            adbFallbackExpanded = !adbFallbackExpanded;
+            if (adbHelpBox != null) {
+                adbHelpBox.setVisibility(adbFallbackExpanded ? View.VISIBLE : View.GONE);
             }
         });
-        leftCard.addView(accessWarningBanner);
+        actionsRow.addView(hiddenMenuBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
+        card.addView(actionsRow);
 
-        // Центральная распорка + ОГРОМНЫЙ тумблер
-        LinearLayout centerWrap = new LinearLayout(this);
-        centerWrap.setOrientation(LinearLayout.VERTICAL);
-        centerWrap.setGravity(Gravity.CENTER);
-        if (twoColumn) {
-            leftCard.addView(centerWrap, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        } else {
-            LinearLayout.LayoutParams cwLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cwLp.topMargin = dp(12);
-            cwLp.bottomMargin = dp(8);
-            leftCard.addView(centerWrap, cwLp);
-        }
+        adbHelpBox = new LinearLayout(this);
+        adbHelpBox.setOrientation(LinearLayout.VERTICAL);
+        adbHelpBox.setPadding(dp(10), dp(10), dp(10), dp(10));
+        adbHelpBox.setBackground(roundedBox(tokens.oledWellBg, tokens.oledWellBorder, 10, 1));
+        adbHelpBox.setVisibility(adbFallbackExpanded ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hLp.topMargin = dp(10);
 
-        hugeToggleBox = new LinearLayout(this);
-        hugeToggleBox.setOrientation(LinearLayout.VERTICAL);
-        hugeToggleBox.setGravity(Gravity.CENTER);
-        hugeToggleBox.setClickable(true);
-        hugeToggleBox.setFocusable(true);
-        hugeToggleBox.setPadding(dp(20), dp(20), dp(20), dp(20));
-        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(toggleHeightDp));
-        toggleLp.leftMargin = dp(twoColumn ? 18 : 6);
-        toggleLp.rightMargin = dp(twoColumn ? 18 : 6);
-        hugeToggleBox.setLayoutParams(toggleLp);
-        hugeToggleBox.setOnClickListener(v -> {
-            config = config.withEnabled(!config.isEnabled());
+        TextView helpText = new TextView(this);
+        helpText.setText("На части штатных магнитол системный экран вырезан. Выдайте доступ в 1 клик через веб-установщик или выполните команду ADB:");
+        helpText.setTextColor(tokens.oledTextMuted);
+        helpText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        adbHelpBox.addView(helpText);
+
+        TextView cmdView = new TextView(this);
+        cmdView.setText(ADB_LISTENER_CMD);
+        cmdView.setTextColor(tokens.oledTextPrimary);
+        cmdView.setTypeface(Typeface.MONOSPACE);
+        cmdView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        cmdView.setTextIsSelectable(true);
+        cmdView.setPadding(0, dp(6), 0, dp(8));
+        adbHelpBox.addView(cmdView);
+
+        Button copyBtn = makeOutlineButton("Скопировать команду ADB");
+        copyBtn.setOnClickListener(v -> copyAdbCommand());
+        adbHelpBox.addView(copyBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+
+        card.addView(adbHelpBox, hLp);
+        return card;
+    }
+
+    private View buildOledMonitor(boolean twoColumn) {
+        LinearLayout well = new LinearLayout(this);
+        well.setOrientation(LinearLayout.VERTICAL);
+        well.setPadding(dp(14), dp(12), dp(14), dp(12));
+        well.setBackground(roundedBox(tokens.oledWellBg, tokens.oledWellBorder, 14, 1));
+
+        // Строка 1: бейдж плеера + текущий трек
+        LinearLayout trackRow = new LinearLayout(this);
+        trackRow.setOrientation(LinearLayout.HORIZONTAL);
+        trackRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        oledSourceBadge = new TextView(this);
+        oledSourceBadge.setTextColor(tokens.oledTextPrimary);
+        oledSourceBadge.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        oledSourceBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        oledSourceBadge.setLetterSpacing(0.06f);
+        oledSourceBadge.setSingleLine(true);
+        oledSourceBadge.setEllipsize(TextUtils.TruncateAt.END);
+        oledSourceBadge.setMaxWidth(dp(128));
+        oledSourceBadge.setPadding(dp(8), dp(4), dp(8), dp(4));
+        oledSourceBadge.setBackground(roundedBox(0xFF23262C, 0xFF353942, 6, 1));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        badgeLp.rightMargin = dp(10);
+        trackRow.addView(oledSourceBadge, badgeLp);
+
+        oledTrackView = new TextView(this);
+        oledTrackView.setTextColor(tokens.oledTextPrimary);
+        oledTrackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        oledTrackView.setSingleLine(true);
+        oledTrackView.setEllipsize(TextUtils.TruncateAt.END);
+        trackRow.addView(oledTrackView, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        well.addView(trackRow);
+
+        // Тонкий разделитель OLED-панели
+        View divider = new View(this);
+        divider.setBackgroundColor(0xFF22252B);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        divLp.topMargin = dp(10);
+        divLp.bottomMargin = dp(9);
+        well.addView(divider, divLp);
+
+        // Строка 2: одометр отбитых треков + последний пропуск
+        LinearLayout statsRow = new LinearLayout(this);
+        statsRow.setOrientation(twoColumn ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        statsRow.setGravity(twoColumn ? Gravity.CENTER_VERTICAL : Gravity.START);
+
+        oledOdometerView = new TextView(this);
+        oledOdometerView.setTextColor(0xFFFF7A4D);
+        oledOdometerView.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        oledOdometerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        oledOdometerView.setLetterSpacing(0.06f);
+        statsRow.addView(oledOdometerView);
+
+        oledLastSkipView = new TextView(this);
+        oledLastSkipView.setTextColor(tokens.oledTextMuted);
+        oledLastSkipView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        oledLastSkipView.setSingleLine(true);
+        oledLastSkipView.setEllipsize(TextUtils.TruncateAt.END);
+        oledLastSkipView.setPadding(twoColumn ? dp(14) : 0, twoColumn ? 0 : dp(3), 0, 0);
+        statsRow.addView(oledLastSkipView, new LinearLayout.LayoutParams(
+                twoColumn ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                twoColumn ? 1f : 0f));
+
+        well.addView(statsRow);
+        return well;
+    }
+
+    private View buildBlocklistPanel(boolean twoColumn) {
+        LinearLayout panel = makePanel();
+
+        // Шапка блок-листа
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView heading = new TextView(this);
+        heading.setText("Блок-лист");
+        heading.setTextColor(tokens.textPrimary);
+        heading.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        headerRow.addView(heading);
+
+        blocklistCountView = new TextView(this);
+        blocklistCountView.setTextColor(tokens.textSecondary);
+        blocklistCountView.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        blocklistCountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        blocklistCountView.setPadding(dp(8), 0, 0, 0);
+        headerRow.addView(blocklistCountView, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button resetBtn = makeOutlineButton("Сброс: MACAN");
+        resetBtn.setOnClickListener(v -> {
+            editingIndex = -1;
+            clearUndoBanner();
+            artistInput.setText("");
+            config = config.resetToDefaultMacan();
             PrefsRepo.save(this, config);
             renderConfigState();
             MediaWatchListenerService.triggerImmediateCheck();
         });
+        headerRow.addView(resetBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+        panel.addView(headerRow);
 
-        hugeToggleStateText = new TextView(this);
-        hugeToggleStateText.setTextColor(COLOR_TEXT);
-        hugeToggleStateText.setTypeface(Typeface.DEFAULT_BOLD);
-        hugeToggleStateText.setTextSize(TypedValue.COMPLEX_UNIT_SP, twoColumn ? 44 : 34);
-        hugeToggleStateText.setGravity(Gravity.CENTER);
-        hugeToggleBox.addView(hugeToggleStateText);
+        // Поле ввода + кнопка "+ Добавить"
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams irLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        irLp.topMargin = dp(12);
+        inputRow.setLayoutParams(irLp);
 
-        hugeToggleSubText = new TextView(this);
-        hugeToggleSubText.setTextColor(COLOR_TEXT);
-        hugeToggleSubText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        hugeToggleSubText.setGravity(Gravity.CENTER);
-        hugeToggleSubText.setPadding(0, dp(10), 0, 0);
-        hugeToggleBox.addView(hugeToggleSubText);
+        artistInput = new EditText(this);
+        artistInput.setHint("Исполнитель (напр. MACAN)");
+        artistInput.setHintTextColor(tokens.textSecondary);
+        artistInput.setTextColor(tokens.textPrimary);
+        artistInput.setSingleLine(true);
+        artistInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        artistInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        artistInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        artistInput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        artistInput.setBackground(roundedBox(tokens.inputBg, tokens.inputBorder, 10, 1));
+        artistInput.setOnEditorActionListener((v, actionId, event) -> {
+            onSubmitArtistInput();
+            return true;
+        });
 
-        centerWrap.addView(hugeToggleBox);
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        etLp.rightMargin = dp(8);
+        inputRow.addView(artistInput, etLp);
+
+        addOrSaveBtn = makeAccentButton("+ Добавить");
+        addOrSaveBtn.setOnClickListener(v -> onSubmitArtistInput());
+        inputRow.addView(addOrSaveBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(46)));
+        panel.addView(inputRow);
+
+        // Временная плашка Undo при удалении чипа
+        undoBar = new LinearLayout(this);
+        undoBar.setOrientation(LinearLayout.HORIZONTAL);
+        undoBar.setGravity(Gravity.CENTER_VERTICAL);
+        undoBar.setPadding(dp(12), dp(8), dp(10), dp(8));
+        undoBar.setBackground(roundedBox(tokens.undoBarBg, tokens.signalActive, 10, 1));
+        undoBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams undoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        undoLp.topMargin = dp(10);
+
+        undoMessageView = new TextView(this);
+        undoMessageView.setTextColor(tokens.undoBarText);
+        undoMessageView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        undoMessageView.setSingleLine(true);
+        undoMessageView.setEllipsize(TextUtils.TruncateAt.END);
+        undoBar.addView(undoMessageView, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button undoBtn = makeOutlineButton("Вернуть");
+        undoBtn.setTextColor(tokens.undoBarAction);
+        undoBtn.setOnClickListener(v -> restorePendingUndo());
+        undoBar.addView(undoBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+        panel.addView(undoBar, undoLp);
+
+        // Прокручиваемое облако чипов артистов
+        chipContainer = new FlowChipLayout(this, dp(8), dp(8));
+        emptyListHint = new TextView(this);
+        emptyListHint.setText("Блок-лист пуст — фильтр пропускает всю музыку. Добавьте исполнителя выше или нажмите «Сброс: MACAN».");
+        emptyListHint.setTextColor(tokens.textSecondary);
+        emptyListHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        emptyListHint.setPadding(dp(2), dp(10), dp(2), dp(10));
+        emptyListHint.setVisibility(View.GONE);
+
+        LinearLayout listBody = new LinearLayout(this);
+        listBody.setOrientation(LinearLayout.VERTICAL);
+        listBody.setPadding(0, dp(12), 0, dp(8));
+        listBody.addView(emptyListHint);
+        listBody.addView(chipContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (twoColumn) {
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(listBody);
+            panel.addView(scroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        } else {
+            panel.addView(listBody, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        // Тонкий разделитель и футер панели
+        View footerLine = new View(this);
+        footerLine.setBackgroundColor(tokens.panelHighlight);
+        LinearLayout.LayoutParams flLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        flLp.topMargin = dp(6);
+        flLp.bottomMargin = dp(10);
+        panel.addView(footerLine, flLp);
 
         autostartCheck = new CheckBox(this);
-        autostartCheck.setText("Автозапуск с системой (сохраняет тумблер, список и статистику)");
-        autostartCheck.setTextColor(COLOR_TEXT);
-        autostartCheck.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        autostartCheck.setText("Автозапуск с зажиганием (хранит список и счётчик)");
+        autostartCheck.setTextColor(tokens.textPrimary);
+        autostartCheck.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        autostartCheck.setButtonTintList(ColorStateList.valueOf(tokens.signalActive));
         autostartCheck.setChecked(config.isAutostartEnabled());
         autostartCheck.setOnCheckedChangeListener((btn, checked) -> {
             if (config.isAutostartEnabled() != checked) {
@@ -232,155 +671,25 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
                 AntiMacanBootService.syncAutostartState(this);
             }
         });
-        LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        autoLp.topMargin = dp(10);
-        centerWrap.addView(autostartCheck, autoLp);
+        panel.addView(autostartCheck);
 
-        // Нижняя сводка живого плеера
-        LinearLayout telemetryBox = new LinearLayout(this);
-        telemetryBox.setOrientation(LinearLayout.VERTICAL);
-        telemetryBox.setPadding(dp(12), dp(10), dp(12), dp(6));
+        TextView matchNote = new TextView(this);
+        matchNote.setText("Тап по чипу — изменить. Ловит любой регистр, Макан/MACAN, гомоглифы и feat.");
+        matchNote.setTextColor(tokens.textSecondary);
+        matchNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        matchNote.setPadding(dp(2), dp(6), dp(2), 0);
+        panel.addView(matchNote);
 
-        nowPlayingView = new TextView(this);
-        nowPlayingView.setText("Ожидание воспроизведения музыки...");
-        nowPlayingView.setTextColor(COLOR_TEXT);
-        nowPlayingView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-        nowPlayingView.setSingleLine(true);
-        telemetryBox.addView(nowPlayingView);
-
-        LinearLayout statsRow = new LinearLayout(this);
-        statsRow.setOrientation(twoColumn ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        statsRow.setPadding(0, dp(4), 0, 0);
-
-        skippedCounterView = new TextView(this);
-        skippedCounterView.setTextColor(COLOR_ON_STROKE);
-        skippedCounterView.setTypeface(Typeface.DEFAULT_BOLD);
-        skippedCounterView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        statsRow.addView(skippedCounterView);
-
-        lastSkippedView = new TextView(this);
-        lastSkippedView.setTextColor(COLOR_MUTED);
-        lastSkippedView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        lastSkippedView.setPadding(twoColumn ? dp(14) : 0, twoColumn ? 0 : dp(2), 0, 0);
-        lastSkippedView.setSingleLine(true);
-        statsRow.addView(lastSkippedView);
-
-        telemetryBox.addView(statsRow);
-        leftCard.addView(telemetryBox, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // ── КАРТОЧКА 2: ПОЛЕ ВВОДА И СПИСОК ИСПОЛНИТЕЛЕЙ ──
-        LinearLayout rightCard = makeCard();
-        if (twoColumn) {
-            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.95f);
-            rightCard.setLayoutParams(rightLp);
-        } else {
-            rightCard.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-
-        LinearLayout listHeaderRow = new LinearLayout(this);
-        listHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
-        listHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView listTitle = new TextView(this);
-        listTitle.setText("Запрещённые исполнители (любой регистр)");
-        listTitle.setTextColor(COLOR_TEXT);
-        listTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        listTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        listHeaderRow.addView(listTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        Button resetDefaultBtn = makeSmallButton("Сброс: MACAN", Color.parseColor("#21262D"));
-        resetDefaultBtn.setOnClickListener(v -> {
-            editingIndex = -1;
-            artistInput.setText("");
-            config = config.resetToDefaultMacan();
-            PrefsRepo.save(this, config);
-            renderConfigState();
-            MediaWatchListenerService.triggerImmediateCheck();
-        });
-        listHeaderRow.addView(resetDefaultBtn);
-        rightCard.addView(listHeaderRow);
-
-        // Поле ввода + кнопка "+ Добавить" / "Сохранить"
-        LinearLayout inputRow = new LinearLayout(this);
-        inputRow.setOrientation(LinearLayout.HORIZONTAL);
-        inputRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams inRowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        inRowLp.topMargin = dp(12);
-        inputRow.setLayoutParams(inRowLp);
-
-        artistInput = new EditText(this);
-        artistInput.setHint("Введите исполнителя (напр. MACAN, Инстасамка...)");
-        artistInput.setHintTextColor(COLOR_MUTED);
-        artistInput.setTextColor(COLOR_TEXT);
-        artistInput.setSingleLine(true);
-        artistInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        artistInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        artistInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        artistInput.setPadding(dp(12), dp(10), dp(12), dp(10));
-        GradientDrawable inBg = new GradientDrawable();
-        inBg.setCornerRadius(dp(10));
-        inBg.setColor(COLOR_BG);
-        inBg.setStroke(dp(1), COLOR_BORDER);
-        artistInput.setBackground(inBg);
-        artistInput.setOnEditorActionListener((v, actionId, event) -> {
-            onSubmitArtistInput();
-            return true;
-        });
-
-        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        etLp.rightMargin = dp(10);
-        inputRow.addView(artistInput, etLp);
-
-        addOrSaveBtn = makeSmallButton("+ Добавить", COLOR_ACCENT);
-        addOrSaveBtn.setOnClickListener(v -> onSubmitArtistInput());
-        inputRow.addView(addOrSaveBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46)));
-        rightCard.addView(inputRow);
-
-        TextView hintSub = new TextView(this);
-        hintSub.setText("Автоматически пропускает сольные треки и фиты до первого другого артиста");
-        hintSub.setTextColor(COLOR_MUTED);
-        hintSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        hintSub.setPadding(0, dp(6), 0, dp(8));
-        rightCard.addView(hintSub);
-
-        artistListContainer = new LinearLayout(this);
-        artistListContainer.setOrientation(LinearLayout.VERTICAL);
-        if (twoColumn) {
-            ScrollView listScroll = new ScrollView(this);
-            listScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-            listScroll.addView(artistListContainer);
-            rightCard.addView(listScroll);
-        } else {
-            rightCard.addView(artistListContainer, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-
-        container.addView(leftCard);
-        container.addView(rightCard);
-
-        if (twoColumn) {
-            return container;
-        }
-        ScrollView outerScroll = new ScrollView(this);
-        outerScroll.setBackgroundColor(COLOR_BG);
-        outerScroll.setFillViewport(true);
-        outerScroll.addView(container, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return outerScroll;
+        return panel;
     }
 
     private void onSubmitArtistInput() {
-        String typed = ArtistBlockMatcher.sanitizeEntry(artistInput.getText().toString());
+        String typed = ArtistBlockMatcher.sanitizeEntry(currentInputDraft());
         if (typed.isEmpty()) {
             Toast.makeText(this, "Введите имя исполнителя", Toast.LENGTH_SHORT).show();
             return;
         }
+        clearUndoBanner();
         if (editingIndex >= 0 && editingIndex < config.getBlockedArtists().size()) {
             config = config.replaceArtist(editingIndex, typed);
             editingIndex = -1;
@@ -395,93 +704,142 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     }
 
     private void renderConfigState() {
-        boolean on = config.isEnabled();
-        GradientDrawable toggleBg = new GradientDrawable();
-        toggleBg.setCornerRadius(dp(28));
-        toggleBg.setColor(on ? COLOR_ON_BG : COLOR_OFF_BG);
-        toggleBg.setStroke(dp(3), on ? COLOR_ON_STROKE : COLOR_OFF_STROKE);
-        hugeToggleBox.setBackground(toggleBg);
-
         List<String> artists = config.getBlockedArtists();
-        hugeToggleStateText.setText(on ? "ВКЛЮЧЕНО" : "ВЫКЛЮЧЕНО");
-        if (!on) {
-            hugeToggleSubText.setText("Нажмите, чтобы включить автопропуск");
-        } else if (artists.isEmpty()) {
-            hugeToggleSubText.setText("Тумблер включён, но список исполнителей справа пуст");
-        } else {
-            hugeToggleSubText.setText("В блоке (" + artists.size() + "): "
-                    + String.join(", ", artists) + "\nНажмите на кнопку, чтобы отключить");
-        }
+        boolean twoColumn = UiLayoutAdvisor.isTwoColumnDashboard(
+                getResources().getConfiguration().screenWidthDp,
+                getResources().getConfiguration().screenHeightDp);
 
-        addOrSaveBtn.setText(editingIndex >= 0 ? "Сохранить" : "+ Добавить");
+        if (blocklistCountView != null) {
+            blocklistCountView.setText("[" + artists.size() + "]");
+        }
+        if (addOrSaveBtn != null) {
+            addOrSaveBtn.setText(editingIndex >= 0 ? "Сохранить" : "+ Добавить");
+        }
         if (autostartCheck != null && autostartCheck.isChecked() != config.isAutostartEnabled()) {
             autostartCheck.setChecked(config.isAutostartEnabled());
         }
-        skippedCounterView.setText("Отбито треков: " + config.getSkippedCount());
-        lastSkippedView.setText(config.getLastSkippedInfo());
-        accessWarningBanner.setVisibility(
-                MediaWatchListenerService.isNotificationAccessGranted(this) ? View.GONE : View.VISIBLE);
-
-        artistListContainer.removeAllViews();
-        if (artists.isEmpty()) {
-            TextView empty = new TextView(this);
-            empty.setText("Список пуст — добавьте хотя бы одного исполнителя сверху или нажмите «Сброс: MACAN».");
-            empty.setTextColor(COLOR_MUTED);
-            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            empty.setPadding(dp(8), dp(16), dp(8), dp(16));
-            artistListContainer.addView(empty);
-            return;
+        if (themeBtn != null) {
+            themeBtn.setText(twoColumn ? ("Тема: " + config.getThemeMode().labelRu()) : config.getThemeMode().labelRu());
         }
 
-        for (int i = 0; i < artists.size(); i++) {
-            final int idx = i;
-            final String name = artists.get(i);
-            artistListContainer.addView(buildArtistRow(idx, name));
+        if (chipContainer != null) {
+            chipContainer.removeAllViews();
+            if (artists.isEmpty()) {
+                emptyListHint.setVisibility(View.VISIBLE);
+            } else {
+                emptyListHint.setVisibility(View.GONE);
+                int chipH = UiLayoutAdvisor.recommendedChipHeightDp(twoColumn);
+                for (int i = 0; i < artists.size(); i++) {
+                    chipContainer.addView(buildArtistChip(i, artists.get(i), chipH));
+                }
+            }
         }
+        updateRockerText();
     }
 
-    private View buildArtistRow(final int idx, final String name) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(10), dp(10), dp(10));
+    private void renderDynamicState() {
+        renderDynamicState(config.getLastSkippedInfo(), config.getSkippedCount());
+    }
 
-        GradientDrawable rowBg = new GradientDrawable();
-        rowBg.setCornerRadius(dp(10));
-        boolean beingEdited = (idx == editingIndex);
-        rowBg.setColor(beingEdited ? Color.parseColor("#1D2D44") : COLOR_BG);
-        rowBg.setStroke(dp(1), beingEdited ? COLOR_ACCENT : COLOR_BORDER);
-        row.setBackground(rowBg);
+    private void renderDynamicState(String lastSkipInfo, int skippedCount) {
+        if (accessCard != null) {
+            accessCard.setVisibility(lastAccessGranted ? View.GONE : View.VISIBLE);
+        }
+        if (serviceDotView != null && serviceStatusText != null) {
+            boolean twoColumn = UiLayoutAdvisor.isTwoColumnDashboard(
+                    getResources().getConfiguration().screenWidthDp,
+                    getResources().getConfiguration().screenHeightDp);
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            if (!lastAccessGranted) {
+                dot.setColor(tokens.amberWarn);
+                serviceStatusText.setText(twoColumn ? "НУЖЕН ДОСТУП" : "ДОСТУП");
+                serviceStatusText.setTextColor(tokens.amberWarn);
+            } else if (!config.isEnabled()) {
+                dot.setColor(tokens.textSecondary);
+                serviceStatusText.setText(twoColumn ? "НА ПАУЗЕ" : "ПАУЗА");
+                serviceStatusText.setTextColor(tokens.textSecondary);
+            } else if (lastServiceConnected) {
+                dot.setColor(tokens.signalActive);
+                serviceStatusText.setText(twoColumn ? "ЭФИР АКТИВЕН" : "АКТИВЕН");
+                serviceStatusText.setTextColor(tokens.textPrimary);
+            } else {
+                dot.setColor(tokens.amberWarn);
+                serviceStatusText.setText(twoColumn ? "ПЕРЕПОДКЛЮЧЕНИЕ" : "СВЯЗЬ");
+                serviceStatusText.setTextColor(tokens.textSecondary);
+            }
+            serviceDotView.setBackground(dot);
+        }
+        if (oledSourceBadge != null) {
+            oledSourceBadge.setText(lastSourceBadge);
+        }
+        if (oledTrackView != null) {
+            String prefix = lastIsPlaying ? "▶  " : "";
+            oledTrackView.setText(prefix + lastTrackLine);
+        }
+        if (oledOdometerView != null) {
+            oledOdometerView.setText("ОТБИТО " + UiLayoutAdvisor.formatOdometer(skippedCount));
+        }
+        if (oledLastSkipView != null) {
+            oledLastSkipView.setText(lastSkipInfo == null || lastSkipInfo.isEmpty()
+                    ? AntiMacanConfig.DEFAULT_LAST_SKIPPED
+                    : lastSkipInfo);
+        }
+        updateRockerText();
+    }
 
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.bottomMargin = dp(8);
-        row.setLayoutParams(rowLp);
+    private void updateRockerText() {
+        if (rockerView == null) {
+            return;
+        }
+        boolean on = config.isEnabled();
+        List<String> artists = config.getBlockedArtists();
+        String headline;
+        String subtitle;
+        String badge;
+        if (!on) {
+            headline = "ФИЛЬТР ВЫКЛЮЧЕН";
+            subtitle = "Нажмите клавишу, чтобы включить автопропуск";
+            badge = "ПАУЗА";
+        } else if (!lastAccessGranted) {
+            headline = "ЖДЁТ ДОСТУП";
+            subtitle = "Выдайте разрешение в карточке сверху — 1 шаг";
+            badge = "ДОСТУП";
+        } else if (artists.isEmpty()) {
+            headline = "СПИСОК ПУСТ";
+            subtitle = "Добавьте исполнителя справа или сбросьте к MACAN";
+            badge = "ОЖИДАНИЕ";
+        } else {
+            headline = "ФИЛЬТР ВКЛЮЧЁН";
+            String first = artists.get(0);
+            String extra = artists.size() > 1 ? " (+" + (artists.size() - 1) + ")" : "";
+            subtitle = "В блоке: " + first + extra + "  ·  мгновенный пропуск";
+            badge = "НА ДЕЖУРСТВЕ";
+        }
+        rockerView.setState(on, lastAccessGranted, headline, subtitle, badge);
+    }
 
-        LinearLayout textCol = new LinearLayout(this);
-        textCol.setOrientation(LinearLayout.VERTICAL);
+    private View buildArtistChip(final int idx, final String name, int chipHeightDp) {
+        boolean editing = (idx == editingIndex);
+        LinearLayout chip = new LinearLayout(this);
+        chip.setOrientation(LinearLayout.HORIZONTAL);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setPadding(dp(14), 0, dp(6), 0);
+        chip.setMinimumHeight(dp(chipHeightDp));
+        int bg = editing ? tokens.chipEditBg : tokens.chipBg;
+        int stroke = editing ? tokens.chipEditBorder : tokens.chipBorder;
+        chip.setBackground(rippleBox(bg, stroke, 12, editing ? 2 : 1));
 
-        TextView tvName = new TextView(this);
-        tvName.setText(name);
-        tvName.setTextColor(COLOR_TEXT);
-        tvName.setTypeface(Typeface.DEFAULT_BOLD);
-        tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        textCol.addView(tvName);
-
-        TextView tvNote = new TextView(this);
-        boolean isMacan = "macan".equals(ArtistBlockMatcher.normalizeLower(name))
-                || "макан".equals(ArtistBlockMatcher.normalizeLower(name));
-        tvNote.setText(isMacan
-                ? "Ловит: MACAN / Macan / macan / Макан / фиты"
-                : "Ловит в любом регистре (соло и фиты)");
-        tvNote.setTextColor(COLOR_MUTED);
-        tvNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        textCol.addView(tvNote);
-
-        row.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        Button editBtn = makeSmallButton("Изменить", Color.parseColor("#21262D"));
-        editBtn.setOnClickListener(v -> {
+        TextView label = new TextView(this);
+        label.setText(name);
+        label.setTextColor(tokens.textPrimary);
+        label.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setPadding(0, dp(8), dp(10), dp(8));
+        label.setContentDescription("Изменить исполнителя " + name);
+        label.setOnClickListener(v -> {
             editingIndex = idx;
             artistInput.setText(name);
             artistInput.setSelection(artistInput.getText().length());
@@ -489,60 +847,172 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             showKeyboard(artistInput);
             renderConfigState();
         });
-        LinearLayout.LayoutParams edLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
-        edLp.rightMargin = dp(8);
-        row.addView(editBtn, edLp);
+        chip.addView(label, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        Button delBtn = makeSmallButton("✕ Удалить", COLOR_DANGER);
-        delBtn.setOnClickListener(v -> {
-            if (editingIndex == idx) {
-                editingIndex = -1;
-                artistInput.setText("");
-            } else if (editingIndex > idx) {
-                editingIndex--;
-            }
-            config = config.removeArtistAt(idx);
+        TextView removeBtn = new TextView(this);
+        removeBtn.setText("×");
+        removeBtn.setTextColor(tokens.textSecondary);
+        removeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        removeBtn.setGravity(Gravity.CENTER);
+        removeBtn.setContentDescription("Удалить " + name);
+        removeBtn.setBackground(rippleBox(Color.TRANSPARENT, Color.TRANSPARENT, 8, 0));
+        removeBtn.setOnClickListener(v -> removeArtistWithUndo(idx, name));
+        chip.addView(removeBtn, new LinearLayout.LayoutParams(dp(34), dp(chipHeightDp - 8)));
+        return chip;
+    }
+
+    private void removeArtistWithUndo(int idx, String name) {
+        if (editingIndex == idx) {
+            editingIndex = -1;
+            artistInput.setText("");
+        } else if (editingIndex > idx) {
+            editingIndex--;
+        }
+        pendingUndoName = name;
+        pendingUndoIndex = idx;
+        config = config.removeArtistAt(idx);
+        PrefsRepo.save(this, config);
+        renderConfigState();
+        showUndoBanner(name);
+        MediaWatchListenerService.triggerImmediateCheck();
+    }
+
+    private void showUndoBanner(String name) {
+        uiHandler.removeCallbacks(hideUndoRunnable);
+        if (undoBar != null && undoMessageView != null) {
+            undoMessageView.setText("Удалён: " + name);
+            undoBar.setVisibility(View.VISIBLE);
+        }
+        uiHandler.postDelayed(hideUndoRunnable, UNDO_TIMEOUT_MS);
+    }
+
+    private void restorePendingUndo() {
+        uiHandler.removeCallbacks(hideUndoRunnable);
+        if (pendingUndoName != null) {
+            config = config.insertArtistAt(pendingUndoIndex, pendingUndoName);
             PrefsRepo.save(this, config);
+            pendingUndoName = null;
+            pendingUndoIndex = -1;
             renderConfigState();
             MediaWatchListenerService.triggerImmediateCheck();
-        });
-        row.addView(delBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
-
-        return row;
+        }
+        if (undoBar != null) {
+            undoBar.setVisibility(View.GONE);
+        }
     }
 
-    private LinearLayout makeCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(14));
-        bg.setColor(COLOR_CARD);
-        bg.setStroke(dp(1), COLOR_BORDER);
-        card.setBackground(bg);
-        return card;
+    private void clearUndoBanner() {
+        uiHandler.removeCallbacks(hideUndoRunnable);
+        pendingUndoName = null;
+        pendingUndoIndex = -1;
+        if (undoBar != null) {
+            undoBar.setVisibility(View.GONE);
+        }
     }
 
-    private Button makeSmallButton(String label, int color) {
+    private void pulseOdometer() {
+        if (oledOdometerView == null || !ValueAnimator.areAnimatorsEnabled()) {
+            return;
+        }
+        oledOdometerView.animate().cancel();
+        oledOdometerView.setAlpha(0.35f);
+        oledOdometerView.animate().alpha(1f).setDuration(180L).start();
+    }
+
+    private void openNotificationAccessSettings() {
+        // Сначала пробуем прямой экран нашего сервиса (Android 11+), затем общий список.
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                Intent detail = new Intent("android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS");
+                detail.putExtra(
+                        "android.provider.extra.NOTIFICATION_LISTENER_COMPONENT_NAME",
+                        new ComponentName(this, MediaWatchListenerService.class).flattenToString());
+                startActivity(detail);
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+        } catch (Throwable ignored) {
+            adbFallbackExpanded = true;
+            if (adbHelpBox != null) {
+                adbHelpBox.setVisibility(View.VISIBLE);
+            }
+            Toast.makeText(this, "На этой магнитоле меню скрыто — используйте команду ADB ниже", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void copyAdbCommand() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Anti-Macan ADB", ADB_LISTENER_CMD));
+                Toast.makeText(this, "Команда скопирована", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        Toast.makeText(this, "Выделите и скопируйте команду вручную", Toast.LENGTH_SHORT).show();
+    }
+
+    private LinearLayout makePanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(16), dp(14), dp(16), dp(14));
+        panel.setBackground(roundedBox(tokens.panelBg, tokens.panelHighlight, 18, 1));
+        return panel;
+    }
+
+    private Button makeAccentButton(String label) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
-        b.setTextColor(COLOR_TEXT);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(tokens.onSignalText);
+        b.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        b.setPadding(dp(14), dp(6), dp(14), dp(6));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(9));
-        bg.setColor(color);
-        b.setBackground(bg);
+        b.setPadding(dp(14), 0, dp(14), 0);
+        b.setStateListAnimator(null);
+        b.setBackground(rippleBox(tokens.signalActive, tokens.signalActive, 10, 0));
         return b;
+    }
+
+    private Button makeOutlineButton(String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextColor(tokens.textPrimary);
+        b.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setStateListAnimator(null);
+        b.setBackground(rippleBox(tokens.subtleBtnBg, tokens.subtleBtnBorder, 8, 1));
+        return b;
+    }
+
+    private GradientDrawable roundedBox(int fill, int stroke, float radiusDp, float strokeDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setCornerRadius(dpF(radiusDp));
+        d.setColor(fill);
+        if (strokeDp > 0) {
+            d.setStroke(Math.max(1, dp(strokeDp)), stroke);
+        }
+        return d;
+    }
+
+    private RippleDrawable rippleBox(int fill, int stroke, float radiusDp, float strokeDp) {
+        GradientDrawable content = roundedBox(fill, stroke, radiusDp, strokeDp);
+        int rippleColor = tokens.dark ? 0x29FFFFFF : 0x1F000000;
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, roundedBox(Color.WHITE, 0, radiusDp, 0));
     }
 
     private void showKeyboard(View target) {
         try {
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) imm.showSoftInput(target, 0);
+            if (imm != null) {
+                imm.showSoftInput(target, 0);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -551,13 +1021,18 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         try {
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
             View v = getCurrentFocus();
-            if (imm != null && v != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+            if (imm != null && v != null) {
+                imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+            }
         } catch (Throwable ignored) {
         }
     }
 
     private int dp(float v) {
-        return Math.round(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+        return Math.round(dpF(v));
+    }
+
+    private float dpF(float v) {
+        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
     }
 }

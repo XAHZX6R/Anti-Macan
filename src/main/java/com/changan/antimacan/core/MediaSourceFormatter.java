@@ -64,6 +64,45 @@ public final class MediaSourceFormatter {
         if (lower.contains("videolan.vlc")) {
             return "VLC";
         }
+        if (lower.contains("googlequicksearchbox")) {
+            return "Google";
+        }
         return trimmed;
+    }
+
+    /**
+     * Короткая метка источника для OLED-окошка эфира (не длиннее 14 символов).
+     */
+    public static String badgeLabel(String packageName) {
+        String friendly = friendlySource(packageName);
+        if (friendly.equals("Bluetooth телефон")) {
+            return "BLUETOOTH";
+        }
+        if (friendly.equals("Яндекс Музыка")) {
+            return "Я.МУЗЫКА";
+        }
+        if (friendly.equals("YouTube Music")) {
+            return "YT MUSIC";
+        }
+        if (friendly.equals("Android Auto")) {
+            return "A.AUTO";
+        }
+        if (friendly.equals("Apple Music")) {
+            return "APPLE";
+        }
+        if (friendly.equals("МТС Музыка")) {
+            return "МТС";
+        }
+        if (friendly.contains(".") && friendly.equals(packageName == null ? "" : packageName.trim())) {
+            int dot = friendly.lastIndexOf('.');
+            if (dot >= 0 && dot < friendly.length() - 1) {
+                friendly = friendly.substring(dot + 1);
+            }
+        }
+        String upper = friendly.toUpperCase(Locale.ROOT).trim();
+        if (upper.length() > 14) {
+            return upper.substring(0, 13) + "…";
+        }
+        return upper.isEmpty() ? "МЕДИА" : upper;
     }
 }

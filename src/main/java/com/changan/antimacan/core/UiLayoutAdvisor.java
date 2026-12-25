@@ -1,9 +1,10 @@
 package com.changan.antimacan.core;
 
 /**
- * Расчёт адаптивной раскладки экрана «Анти-Макан»:
+ * Расчёт адаптивной раскладки и темы «Анти-Макан»:
  * - двухколоночная приборная панель для автомобильных ГУ (1920x720, 1280x720), планшетов и горизонтального режима;
- * - вертикальная прокручиваемая раскладка одной колонкой для смартфонов в портретной ориентации.
+ * - вертикальная прокручиваемая раскладка одной колонкой для смартфонов в портретной ориентации;
+ * - в режиме AUTO автомобильные ГУ используют антибликовую ночную консоль, а смартфоны следуют теме ОС.
  */
 public final class UiLayoutAdvisor {
     public static final int TABLET_MIN_WIDTH_DP = 680;
@@ -21,6 +22,19 @@ public final class UiLayoutAdvisor {
         return w > h && w >= LANDSCAPE_MIN_WIDTH_DP;
     }
 
+    public static boolean resolveDarkTheme(
+            AntiMacanConfig.ThemeMode mode,
+            boolean systemNightActive,
+            boolean twoColumnCockpit) {
+        if (mode == AntiMacanConfig.ThemeMode.DARK) {
+            return true;
+        }
+        if (mode == AntiMacanConfig.ThemeMode.LIGHT) {
+            return false;
+        }
+        return twoColumnCockpit || systemNightActive;
+    }
+
     public static int recommendedToggleHeightDp(boolean twoColumn, int heightDp) {
         int h = Math.max(0, heightDp);
         if (twoColumn) {
@@ -33,5 +47,17 @@ public final class UiLayoutAdvisor {
             return 168;
         }
         return 196;
+    }
+
+    public static int recommendedChipHeightDp(boolean twoColumn) {
+        return twoColumn ? 46 : 42;
+    }
+
+    public static String formatOdometer(int count) {
+        int safe = Math.max(0, Math.min(count, 999999));
+        if (safe < 1000) {
+            return String.format(java.util.Locale.ROOT, "%03d", safe);
+        }
+        return Integer.toString(safe);
     }
 }

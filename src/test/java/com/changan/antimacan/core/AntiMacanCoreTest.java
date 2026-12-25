@@ -25,6 +25,8 @@ public final class AntiMacanCoreTest {
         testFullLastStateMemoryAndLegacyMigration();
         testMediaSourceFormatterAllKnownAndEdgeCases();
         testUiLayoutAdvisorHeadUnitAndSmartphoneModes();
+        testThemeModePersistenceAndUndoInsert();
+        testUiThemeTokensContrastAndCockpitDefaults();
         System.out.println("ALL ANTI-MACAN TESTS PASSED: " + passed + " checks OK");
     }
 
@@ -210,6 +212,11 @@ public final class AntiMacanCoreTest {
         assertEquals("AIMP", MediaSourceFormatter.friendlySource("com.aimp.player"), "AIMP");
         assertEquals("VLC", MediaSourceFormatter.friendlySource("org.videolan.vlc"), "VLC");
         assertEquals("org.custom.indieplayer", MediaSourceFormatter.friendlySource("  org.custom.indieplayer  "), "Неизвестный пакет сохраняется");
+        assertEquals("Google", MediaSourceFormatter.friendlySource("com.google.android.googlequicksearchbox"), "Google Quick Search");
+        assertEquals("BLUETOOTH", MediaSourceFormatter.badgeLabel("com.android.bluetooth"), "Короткий бейдж Bluetooth");
+        assertEquals("Я.МУЗЫКА", MediaSourceFormatter.badgeLabel("ru.yandex.music"), "Короткий бейдж Яндекс Музыки");
+        assertEquals("INDIEPLAYER", MediaSourceFormatter.badgeLabel("org.custom.indieplayer"), "Короткий бейдж из хвоста пакета");
+        assertTrue(MediaSourceFormatter.badgeLabel("com.example.very.long.musicplayername").length() <= 14, "Ограничение длины бейджа");
     }
 
     private static void testUiLayoutAdvisorHeadUnitAndSmartphoneModes() {
@@ -233,6 +240,66 @@ public final class AntiMacanCoreTest {
         assertEquals(164, UiLayoutAdvisor.recommendedToggleHeightDp(true, 360), "Низкий ландшафт телефона -> тумблер 164dp");
         assertEquals(196, UiLayoutAdvisor.recommendedToggleHeightDp(false, 844), "Портрет смартфона -> тумблер 196dp");
         assertEquals(168, UiLayoutAdvisor.recommendedToggleHeightDp(false, 580), "Компактный портрет -> тумблер 168dp");
+        assertEquals("000", UiLayoutAdvisor.formatOdometer(0), "Одометр 0 -> 000");
+        assertEquals("007", UiLayoutAdvisor.formatOdometer(7), "Одометр 7 -> 007");
+        assertEquals("042", UiLayoutAdvisor.formatOdometer(42), "Одометр 42 -> 042");
+        assertEquals("1234", UiLayoutAdvisor.formatOdometer(1234), "Одометр 1234 -> 1234");
+        assertEquals("000", UiLayoutAdvisor.formatOdometer(-5), "Отрицательный одометр безопасен");
+        assertEquals(46, UiLayoutAdvisor.recommendedChipHeightDp(true), "Чип на ГУ 46dp");
+        assertEquals(42, UiLayoutAdvisor.recommendedChipHeightDp(false), "Чип на смартфоне 42dp");
+    }
+
+    private static void testThemeModePersistenceAndUndoInsert() {
+        AntiMacanConfig def = AntiMacanConfig.defaults();
+        assertEquals(AntiMacanConfig.ThemeMode.AUTO, def.getThemeMode(), "По умолчанию тема AUTO");
+        assertEquals(AntiMacanConfig.ThemeMode.DARK, def.nextThemeMode().getThemeMode(), "AUTO -> DARK");
+        assertEquals(AntiMacanConfig.ThemeMode.LIGHT, def.nextThemeMode().nextThemeMode().getThemeMode(), "DARK -> LIGHT");
+        assertEquals(AntiMacanConfig.ThemeMode.AUTO, def.nextThemeMode().nextThemeMode().nextThemeMode().getThemeMode(), "LIGHT -> AUTO");
+
+        // Обратная совместимость со старыми сохранениями без theme_mode
+        Map<String, String> legacy = new HashMap<>();
+        legacy.put(AntiMacanConfig.KEY_INITIALIZED, "true");
+        legacy.put(AntiMacanConfig.KEY_ARTISTS, "MACAN");
+        assertEquals(AntiMacanConfig.ThemeMode.AUTO, AntiMacanConfig.fromMap(legacy).getThemeMode(), "Миграция без theme_mode -> AUTO");
+        legacy.put(AntiMacanConfig.KEY_THEME_MODE, "BROKEN");
+        assertEquals(AntiMacanConfig.ThemeMode.AUTO, AntiMacanConfig.fromMap(legacy).getThemeMode(), "Неизвестная тема -> AUTO");
+
+        AntiMacanConfig lightSaved = def.withThemeMode(AntiMacanConfig.ThemeMode.LIGHT);
+        assertEquals(AntiMacanConfig.ThemeMode.LIGHT, AntiMacanConfig.fromMap(lightSaved.toMap()).getThemeMode(), "LIGHT сохраняется");
+
+        // Undo вставка на исходную позицию без дублей
+        AntiMacanConfig list = AntiMacanConfig.defaults().addArtist("Инстасамка").addArtist("Егор Крид");
+        AntiMacanConfig removed = list.removeArtistAt(1);
+        AntiMacanConfig restored = removed.insertArtistAt(1, "Инстасамка");
+        assertEquals(Arrays.asList("MACAN", "Инстасамка", "Егор Крид"), restored.getBlockedArtists(), "Undo возвращает артиста на место");
+        assertEquals(3, restored.insertArtistAt(0, "инстасамка").getBlockedArtists().size(), "Undo не плодит дубли в другом регистре");
+    }
+
+    private static void testUiThemeTokensContrastAndCockpitDefaults() {
+        // AUTO: на экране ГУ всегда ночная антибликовая тема, на смартфоне — следует ОС
+        assertEquals(true, UiLayoutAdvisor.resolveDarkTheme(AntiMacanConfig.ThemeMode.AUTO, false, true), "ГУ AUTO днём -> DARK");
+        assertEquals(false, UiLayoutAdvisor.resolveDarkTheme(AntiMacanConfig.ThemeMode.AUTO, false, false), "Смартфон AUTO днём -> LIGHT");
+        assertEquals(true, UiLayoutAdvisor.resolveDarkTheme(AntiMacanConfig.ThemeMode.AUTO, true, false), "Смартфон AUTO ночью -> DARK");
+        assertEquals(false, UiLayoutAdvisor.resolveDarkTheme(AntiMacanConfig.ThemeMode.LIGHT, true, true), "Принудительно LIGHT");
+        assertEquals(true, UiLayoutAdvisor.resolveDarkTheme(AntiMacanConfig.ThemeMode.DARK, false, false), "Принудительно DARK");
+
+        UiThemeTokens dark = UiThemeTokens.dark();
+        UiThemeTokens light = UiThemeTokens.light();
+        assertTrue(dark.dark && !light.dark, "Флаги тем корректны");
+        assertTrue(dark.chassisBg != light.chassisBg, "Фоны тем различаются");
+
+        // WCAG AA контраст основного и вторичного текста >= 4.5:1
+        assertTrue(UiThemeTokens.contrastRatio(dark.textPrimary, dark.panelBg) >= 4.5, "Dark textPrimary contrast");
+        assertTrue(UiThemeTokens.contrastRatio(dark.textSecondary, dark.panelBg) >= 4.5, "Dark textSecondary contrast");
+        assertTrue(UiThemeTokens.contrastRatio(dark.oledTextPrimary, dark.oledWellBg) >= 4.5, "Dark OLED primary contrast");
+        assertTrue(UiThemeTokens.contrastRatio(dark.rockerTextOn, dark.rockerFaceOn) >= 4.5, "Dark rocker ON contrast");
+        assertTrue(UiThemeTokens.contrastRatio(dark.onSignalText, dark.signalActive) >= 4.5, "Dark button text contrast");
+        assertTrue(UiThemeTokens.contrastRatio(light.textPrimary, light.panelBg) >= 4.5, "Light textPrimary contrast");
+        assertTrue(UiThemeTokens.contrastRatio(light.textSecondary, light.panelBg) >= 4.5, "Light textSecondary contrast");
+        assertTrue(UiThemeTokens.contrastRatio(light.oledTextPrimary, light.oledWellBg) >= 4.5, "Light OLED primary contrast");
+        assertTrue(UiThemeTokens.contrastRatio(light.rockerTextOn, light.rockerFaceOn) >= 4.5, "Light rocker ON contrast");
+        assertTrue(UiThemeTokens.contrastRatio(light.rockerTextOff, light.rockerFaceOff) >= 4.5, "Light rocker OFF contrast");
+        assertTrue(UiThemeTokens.contrastRatio(light.onSignalText, light.signalActive) >= 3.5, "Light accent button contrast");
     }
 
     private static void assertTrue(boolean cond, String msg) {

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -12,15 +13,59 @@ import java.util.Map;
  * - флаг автозапуска с системой (autostartEnabled, по умолчанию ВКЛ);
  * - редактируемый список запрещённых исполнителей (по умолчанию предпрописан "MACAN");
  * - счётчик отбитых треков (skippedCount);
- * - информация о последнем пропущенном треке (lastSkippedInfo).
+ * - информация о последнем пропущенном треке (lastSkippedInfo);
+ * - режим темы оформления (AUTO / DARK / LIGHT).
  */
 public final class AntiMacanConfig {
+    public enum ThemeMode {
+        AUTO,
+        DARK,
+        LIGHT;
+
+        public static ThemeMode parse(String raw) {
+            if (raw == null) {
+                return AUTO;
+            }
+            String norm = raw.trim().toUpperCase(Locale.ROOT);
+            if ("DARK".equals(norm)) {
+                return DARK;
+            }
+            if ("LIGHT".equals(norm)) {
+                return LIGHT;
+            }
+            return AUTO;
+        }
+
+        public ThemeMode next() {
+            switch (this) {
+                case AUTO:
+                    return DARK;
+                case DARK:
+                    return LIGHT;
+                default:
+                    return AUTO;
+            }
+        }
+
+        public String labelRu() {
+            switch (this) {
+                case DARK:
+                    return "Ночь";
+                case LIGHT:
+                    return "День";
+                default:
+                    return "Авто";
+            }
+        }
+    }
+
     public static final String KEY_ENABLED = "filter_enabled";
     public static final String KEY_AUTOSTART = "autostart_enabled";
     public static final String KEY_ARTISTS = "blocked_artists_v1";
     public static final String KEY_INITIALIZED = "list_initialized";
     public static final String KEY_SKIPPED_COUNT = "skipped_count";
     public static final String KEY_LAST_SKIPPED = "last_skipped_info";
+    public static final String KEY_THEME_MODE = "theme_mode";
     public static final String DEFAULT_ARTIST = "MACAN";
     public static final String DEFAULT_LAST_SKIPPED = "Пока ни одного трека не переключено";
     private static final String SEP = "\n";
@@ -30,13 +75,15 @@ public final class AntiMacanConfig {
     private final List<String> blockedArtists;
     private final int skippedCount;
     private final String lastSkippedInfo;
+    private final ThemeMode themeMode;
 
     public AntiMacanConfig(
             boolean enabled,
             List<String> blockedArtists,
             int skippedCount,
             boolean autostartEnabled,
-            String lastSkippedInfo) {
+            String lastSkippedInfo,
+            ThemeMode themeMode) {
         this.enabled = enabled;
         this.autostartEnabled = autostartEnabled;
         List<String> clean = new ArrayList<>();
@@ -52,10 +99,20 @@ public final class AntiMacanConfig {
         this.skippedCount = Math.max(0, skippedCount);
         String trimmedInfo = lastSkippedInfo != null ? lastSkippedInfo.trim() : "";
         this.lastSkippedInfo = trimmedInfo.isEmpty() ? DEFAULT_LAST_SKIPPED : trimmedInfo;
+        this.themeMode = themeMode != null ? themeMode : ThemeMode.AUTO;
+    }
+
+    public AntiMacanConfig(
+            boolean enabled,
+            List<String> blockedArtists,
+            int skippedCount,
+            boolean autostartEnabled,
+            String lastSkippedInfo) {
+        this(enabled, blockedArtists, skippedCount, autostartEnabled, lastSkippedInfo, ThemeMode.AUTO);
     }
 
     public AntiMacanConfig(boolean enabled, List<String> blockedArtists, int skippedCount) {
-        this(enabled, blockedArtists, skippedCount, true, DEFAULT_LAST_SKIPPED);
+        this(enabled, blockedArtists, skippedCount, true, DEFAULT_LAST_SKIPPED, ThemeMode.AUTO);
     }
 
     public static AntiMacanConfig defaults() {
@@ -64,7 +121,8 @@ public final class AntiMacanConfig {
                 Collections.singletonList(DEFAULT_ARTIST),
                 0,
                 true,
-                DEFAULT_LAST_SKIPPED);
+                DEFAULT_LAST_SKIPPED,
+                ThemeMode.AUTO);
     }
 
     private static boolean containsIgnoreCase(List<String> list, String candidate) {
@@ -97,12 +155,30 @@ public final class AntiMacanConfig {
         return lastSkippedInfo;
     }
 
+    public ThemeMode getThemeMode() {
+        return themeMode;
+    }
+
     public AntiMacanConfig withEnabled(boolean newEnabled) {
-        return new AntiMacanConfig(newEnabled, blockedArtists, skippedCount, autostartEnabled, lastSkippedInfo);
+        return new AntiMacanConfig(newEnabled, blockedArtists, skippedCount, autostartEnabled, lastSkippedInfo, themeMode);
     }
 
     public AntiMacanConfig withAutostartEnabled(boolean newAutostart) {
-        return new AntiMacanConfig(enabled, blockedArtists, skippedCount, newAutostart, lastSkippedInfo);
+        return new AntiMacanConfig(enabled, blockedArtists, skippedCount, newAutostart, lastSkippedInfo, themeMode);
+    }
+
+    public AntiMacanConfig withThemeMode(ThemeMode newThemeMode) {
+        return new AntiMacanConfig(
+                enabled,
+                blockedArtists,
+                skippedCount,
+                autostartEnabled,
+                lastSkippedInfo,
+                newThemeMode != null ? newThemeMode : ThemeMode.AUTO);
+    }
+
+    public AntiMacanConfig nextThemeMode() {
+        return withThemeMode(themeMode.next());
     }
 
     public AntiMacanConfig addArtist(String rawArtist) {
@@ -112,7 +188,18 @@ public final class AntiMacanConfig {
         }
         List<String> next = new ArrayList<>(blockedArtists);
         next.add(clean);
-        return new AntiMacanConfig(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo);
+        return new AntiMacanConfig(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode);
+    }
+
+    public AntiMacanConfig insertArtistAt(int index, String rawArtist) {
+        String clean = ArtistBlockMatcher.sanitizeEntry(rawArtist);
+        if (clean.isEmpty() || containsIgnoreCase(blockedArtists, clean)) {
+            return this;
+        }
+        List<String> next = new ArrayList<>(blockedArtists);
+        int pos = Math.max(0, Math.min(index, next.size()));
+        next.add(pos, clean);
+        return new AntiMacanConfig(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode);
     }
 
     public AntiMacanConfig replaceArtist(int index, String newArtist) {
@@ -126,7 +213,7 @@ public final class AntiMacanConfig {
         } else {
             next.set(index, clean);
         }
-        return new AntiMacanConfig(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo);
+        return new AntiMacanConfig(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode);
     }
 
     public AntiMacanConfig removeArtistAt(int index) {
@@ -135,7 +222,7 @@ public final class AntiMacanConfig {
         }
         List<String> next = new ArrayList<>(blockedArtists);
         next.remove(index);
-        return new AntiMacanConfig(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo);
+        return new AntiMacanConfig(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode);
     }
 
     public AntiMacanConfig resetToDefaultMacan() {
@@ -144,7 +231,8 @@ public final class AntiMacanConfig {
                 Collections.singletonList(DEFAULT_ARTIST),
                 skippedCount,
                 autostartEnabled,
-                lastSkippedInfo);
+                lastSkippedInfo,
+                themeMode);
     }
 
     public AntiMacanConfig recordSkippedTrack(String newLastSkippedInfo) {
@@ -153,7 +241,8 @@ public final class AntiMacanConfig {
                 blockedArtists,
                 skippedCount + 1,
                 autostartEnabled,
-                newLastSkippedInfo);
+                newLastSkippedInfo,
+                themeMode);
     }
 
     public AntiMacanConfig withLastSkippedInfo(String info) {
@@ -162,7 +251,8 @@ public final class AntiMacanConfig {
                 blockedArtists,
                 skippedCount,
                 autostartEnabled,
-                info);
+                info,
+                themeMode);
     }
 
     public Map<String, String> toMap() {
@@ -173,6 +263,7 @@ public final class AntiMacanConfig {
         map.put(KEY_ARTISTS, String.join(SEP, blockedArtists));
         map.put(KEY_SKIPPED_COUNT, Integer.toString(skippedCount));
         map.put(KEY_LAST_SKIPPED, lastSkippedInfo);
+        map.put(KEY_THEME_MODE, themeMode.name());
         return map;
     }
 
@@ -205,6 +296,7 @@ public final class AntiMacanConfig {
         }
 
         String lastInfo = map.get(KEY_LAST_SKIPPED);
-        return new AntiMacanConfig(en, parsed, count, auto, lastInfo);
+        ThemeMode theme = ThemeMode.parse(map.get(KEY_THEME_MODE));
+        return new AntiMacanConfig(en, parsed, count, auto, lastInfo, theme);
     }
 }

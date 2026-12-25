@@ -32,12 +32,26 @@ public final class MediaWatchListenerService extends NotificationListenerService
 
     public interface LiveUiListener {
         void onStateUpdated(String nowPlayingText, String lastSkipText, int skippedCount, boolean accessGranted);
+
+        default void onRichStateUpdated(
+                String sourceBadge,
+                String trackTitle,
+                boolean isPlaying,
+                String lastSkipText,
+                int skippedCount,
+                boolean accessGranted,
+                boolean serviceConnected) {
+            onStateUpdated(trackTitle, lastSkipText, skippedCount, accessGranted);
+        }
     }
 
     private static volatile MediaWatchListenerService activeInstance = null;
     private static volatile boolean connectedLive = false;
     private static volatile LiveUiListener uiListener = null;
-    private static volatile String lastNowPlaying = "Ожидание воспроизведения музыки...";
+    private static volatile String lastNowPlaying = "Эфир тихий — включите музыку";
+    private static volatile String lastSourceBadge = "ЭФИР";
+    private static volatile String lastTrackLine = "Эфир тихий — включите музыку в плеере или по Bluetooth";
+    private static volatile boolean lastIsPlaying = false;
 
     public static boolean isConnectedLive() {
         return activeInstance != null && connectedLive;
@@ -91,7 +105,14 @@ public final class MediaWatchListenerService extends NotificationListenerService
         if (l != null && ctx != null) {
             AntiMacanConfig cfg = PrefsRepo.load(ctx);
             boolean granted = isNotificationAccessGranted(ctx);
-            l.onStateUpdated(lastNowPlaying, cfg.getLastSkippedInfo(), cfg.getSkippedCount(), granted);
+            l.onRichStateUpdated(
+                    lastSourceBadge,
+                    lastTrackLine,
+                    lastIsPlaying,
+                    cfg.getLastSkippedInfo(),
+                    cfg.getSkippedCount(),
+                    granted,
+                    isConnectedLive());
         }
     }
 
@@ -176,7 +197,10 @@ public final class MediaWatchListenerService extends NotificationListenerService
     private void syncControllers(List<MediaController> controllers) {
         clearAttachedControllers();
         if (controllers == null || controllers.isEmpty()) {
-            lastNowPlaying = "Нет активных медиаплеров";
+            lastSourceBadge = "ЭФИР";
+            lastTrackLine = "Эфир тихий — включите музыку в плеере или по Bluetooth";
+            lastIsPlaying = false;
+            lastNowPlaying = lastTrackLine;
             notifyUi(this);
             return;
         }
@@ -321,20 +345,23 @@ public final class MediaWatchListenerService extends NotificationListenerService
     private void updateNowPlayingLabel(MediaController mc, boolean playing) {
         MediaMetadata meta = mc.getMetadata();
         String src = friendlySource(mc.getPackageName());
+        lastSourceBadge = MediaSourceFormatter.badgeLabel(mc.getPackageName());
+        lastIsPlaying = playing;
         if (meta == null) {
-            lastNowPlaying = (playing ? "Играет (" : "Пауза (") + src + ")";
+            lastTrackLine = (playing ? "Воспроизведение в " : "На паузе · ") + src;
+            lastNowPlaying = lastTrackLine;
             return;
         }
         String artist = strMeta(meta, MediaMetadata.METADATA_KEY_ARTIST);
         String title = strMeta(meta, MediaMetadata.METADATA_KEY_TITLE);
         if (title.isEmpty()) title = strMeta(meta, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
         if (artist.isEmpty() && title.isEmpty()) {
-            lastNowPlaying = (playing ? "Играет (" : "Пауза (") + src + ")";
+            lastTrackLine = (playing ? "Воспроизведение в " : "На паузе · ") + src;
+            lastNowPlaying = lastTrackLine;
         } else {
-            lastNowPlaying = (playing ? "▶ " : "⏸ ")
-                    + (artist.isEmpty() ? "Неизв. исполнитель" : artist)
-                    + (title.isEmpty() ? "" : (" — " + title))
-                    + "  [" + src + "]";
+            lastTrackLine = (artist.isEmpty() ? "Неизв. исполнитель" : artist)
+                    + (title.isEmpty() ? "" : (" — " + title));
+            lastNowPlaying = (playing ? "▶ " : "⏸ ") + lastTrackLine + "  [" + src + "]";
         }
     }
 
