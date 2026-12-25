@@ -1,0 +1,85 @@
+name: Deploy WebADB Installer (GitHub Pages)
+
+on:
+  release:
+    types: [ published ]
+  push:
+    branches: [ main ]
+    paths:
+      - 'installer/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-pages:
+    name: Build & Verify Installer Site
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Privacy & CSP Gate
+        run: |
+          chmod +x ./scripts/privacy-gate.sh
+          ./scripts/privacy-gate.sh
+
+      - name: Run Installer Tests
+        run: node --test installer/test/*.test.mjs
+
+      - name: Assemble Static Site & Fetch Verified Release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA256: 2c851a305b6d53f676671ed5f922d341925dd96aadd9ed5960ecdfa4f602da23
+        run: |
+          rm -rf _site
+          mkdir -p _site/desktop
+          cp installer/web/* _site/
+          cp installer/desktop/* _site/desktop/
+          gh release download --repo "${{ github.repository }}" --pattern "Anti-Macan.apk" --dir _site
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          BT="$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          ACTUAL_SHA256="$("$BT/apksigner" verify --print-certs _site/Anti-Macan.apk | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print tolower($2)}' | tr -d '[:space:]')"
+          if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "ОШИБКА: сертификат скачанного Anti-Macan.apk ($ACTUAL_SHA256) не совпадает с релизным ключом!" >&2
+            exit 1
+          fi
+          PERMS="$("$BT/aapt2" dump permissions _site/Anti-Macan.apk)"
+          if echo "$PERMS" | grep -qiE 'android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|CHANGE_NETWORK_STATE)'; then
+            echo "ОШИБКА: в релизном APK обнаружены сетевые разрешения!" >&2
+            exit 1
+          fi
+          echo "PAGES APK VERIFIED: OK ($ACTUAL_SHA256)"
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pages:
+    name: Deploy to GitHub Pages
+    needs: build-pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

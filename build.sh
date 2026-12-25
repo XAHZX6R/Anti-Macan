@@ -129,24 +129,91 @@ cp "$WORK/base_unaligned.apk" "$WORK/tmp.apk"
 "$BT/zipalign" -f 4 "$WORK/tmp.apk" "$WORK/aligned.apk"
 
 if [[ "$REQUIRE_RELEASE" == "1" ]]; then
+  set +x
   SIGNING_ENV_FILE="${SIGNING_ENV_PATH:-$HOME/.config/antimacan-signing/signing.env}"
+  DEFAULT_KS_FILE="$HOME/.config/antimacan-signing/antimacan_public_release.jks"
   if [[ -z "${KEYSTORE_PASS:-}" && -f "$SIGNING_ENV_FILE" ]]; then
     # Тихая загрузка локального конфига подписи без трассировки и вывода значений
-    set +x
     # shellcheck source=/dev/null
     source "$SIGNING_ENV_FILE"
   fi
+  if [[ -z "${KEYSTORE_PATH:-}" && -f "$DEFAULT_KS_FILE" ]]; then
+    KEYSTORE_PATH="$DEFAULT_KS_FILE"
+  fi
   if [[ -z "${KEYSTORE_PATH:-}" || ! -f "$KEYSTORE_PATH" ]]; then
-    echo "ОШИБКА (--release): файл релизного ключа не найден. Проверьте KEYSTORE_PATH или $SIGNING_ENV_FILE." >&2
+    echo "ОШИБКА (--release): файл релизного ключа не найден. Проверьте KEYSTORE_PATH или $DEFAULT_KS_FILE." >&2
     exit 1
   fi
-  if [[ -z "${KEYSTORE_PASS:-}" || -z "${KEY_ALIAS:-}" ]]; then
-    echo "ОШИБКА (--release): не заданы KEYSTORE_PASS / KEY_ALIAS. Подпись debug-ключом в релизном режиме запрещена." >&2
-    exit 1
-  fi
+
   KS_PATH="$KEYSTORE_PATH"
-  KS_PASS="$KEYSTORE_PASS"
-  KEY_ALIAS_NAME="$KEY_ALIAS"
+  KS_PASS="${KEYSTORE_PASS:-}"
+  KEY_ALIAS_NAME="${KEY_ALIAS:-}"
+
+  prompt_macos_password() {
+    local msg="$1"
+    local title="$2"
+    local entered=""
+    entered="$(/usr/bin/osascript - "$msg" "$title" 2>/dev/null <<'APPLESCRIPT'
+on run argv
+  set promptMsg to item 1 of argv
+  set dlgTitle to item 2 of argv
+  try
+    tell application "System Events"
+      activate
+      set dlg to display dialog promptMsg default answer "" with title dlgTitle buttons {"Отмена", "Подписать"} default button "Подписать" with hidden answer
+      return text returned of dlg
+    end tell
+  on error errMsg number errNum
+    if errNum is -128 then error number -128
+    set dlg to display dialog promptMsg default answer "" with title dlgTitle buttons {"Отмена", "Подписать"} default button "Подписать" with hidden answer
+    return text returned of dlg
+  end try
+end run
+APPLESCRIPT
+)" || return 1
+    printf '%s' "$entered"
+  }
+
+  detect_key_alias() {
+    local pass_val="$1"
+    KS_PASS_ENV="$pass_val" keytool -list -v -keystore "$KS_PATH" -storepass:env KS_PASS_ENV 2>/dev/null \
+      | awk '/Alias name:/{a=$3} /Entry type: PrivateKeyEntry/{print a; exit}'
+  }
+
+  if [[ -z "$KS_PASS" && -x /usr/bin/osascript ]]; then
+    for attempt in 1 2 3; do
+      if [[ "$attempt" -eq 1 ]]; then
+        PROMPT_MSG="Введите пароль от релизного ключа Anti-Macan (antimacan_public_release.jks):"
+      else
+        PROMPT_MSG="Неверный пароль хранилища. Попробуйте ещё раз (попытка ${attempt} из 3):"
+      fi
+      if ! KS_PASS="$(prompt_macos_password "$PROMPT_MSG" "Анти-Макан v${VERSION} — Подпись релиза")"; then
+        echo "ОТМЕНЕНО: ввод пароля прерван пользователем." >&2
+        exit 1
+      fi
+      DETECTED_ALIAS="$(detect_key_alias "$KS_PASS" || true)"
+      if [[ -n "$DETECTED_ALIAS" ]]; then
+        if [[ -z "$KEY_ALIAS_NAME" ]]; then
+          KEY_ALIAS_NAME="$DETECTED_ALIAS"
+        fi
+        break
+      fi
+      KS_PASS=""
+    done
+  fi
+
+  if [[ -z "$KS_PASS" ]]; then
+    echo "ОШИБКА (--release): пароль релизного ключа не введён или не подошёл. Подпись debug-ключом запрещена." >&2
+    exit 1
+  fi
+  if [[ -z "$KEY_ALIAS_NAME" ]]; then
+    KEY_ALIAS_NAME="$(detect_key_alias "$KS_PASS" || true)"
+  fi
+  if [[ -z "$KEY_ALIAS_NAME" ]]; then
+    echo "ОШИБКА (--release): не удалось определить alias ключа в keystore (проверьте пароль или KEY_ALIAS)." >&2
+    unset KS_PASS KEYSTORE_PASS KEY_PASS
+    exit 1
+  fi
   KEY_PASS_VAL="${KEY_PASS:-$KS_PASS}"
 else
   KS_PATH="${KEYSTORE_PATH:-$WORK/debug.keystore}"
@@ -170,15 +237,22 @@ fi
 OUT_VERSIONED="$DIST/Anti-Macan-v${VERSION}.apk"
 OUT_LATEST="$DIST/Anti-Macan.apk"
 
-"$BT/apksigner" sign \
+set +x
+KS_PASS_ENV="$KS_PASS" KEY_PASS_ENV="$KEY_PASS_VAL" "$BT/apksigner" sign \
   --ks "$KS_PATH" \
-  --ks-pass "pass:${KS_PASS}" \
+  --ks-pass env:KS_PASS_ENV \
   --ks-key-alias "$KEY_ALIAS_NAME" \
-  --key-pass "pass:${KEY_PASS_VAL}" \
+  --key-pass env:KEY_PASS_ENV \
   --v1-signing-enabled true \
   --v2-signing-enabled true \
   --out "$OUT_VERSIONED" \
   "$WORK/aligned.apk"
+SIGN_RC=$?
+unset KS_PASS KEY_PASS_VAL KEYSTORE_PASS KEY_PASS KS_PASS_ENV KEY_PASS_ENV
+if [[ "$SIGN_RC" -ne 0 ]]; then
+  echo "ОШИБКА: apksigner завершился с кодом $SIGN_RC." >&2
+  exit "$SIGN_RC"
+fi
 
 rm -f "${OUT_VERSIONED}.idsig" "${OUT_LATEST}.idsig"
 
@@ -205,8 +279,11 @@ fi
 cp "$OUT_VERSIONED" "$OUT_LATEST"
 
 if [[ -d "$ROOT/installer/web" ]]; then
-  mkdir -p "$WORK/web_preview"
+  mkdir -p "$WORK/web_preview" "$WORK/web_preview/desktop"
   cp "$ROOT/installer/web/"* "$WORK/web_preview/"
+  if [[ -d "$ROOT/installer/desktop" ]]; then
+    cp "$ROOT/installer/desktop/"* "$WORK/web_preview/desktop/"
+  fi
   cp "$OUT_VERSIONED" "$WORK/web_preview/Anti-Macan.apk"
 fi
 

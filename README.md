@@ -12,7 +12,7 @@
 [![Permissions](https://img.shields.io/badge/Network-0%20permissions-1A1C20?style=flat-square)](#приватность-и-безопасность)
 [![License: MIT](https://img.shields.io/badge/License-MIT-1A1C20?style=flat-square)](LICENSE)
 
-[**Скачать APK**](https://github.com/XAHZX6R/Anti-Macan/releases/latest) · [**Установщик в 1 клик**](#установка-на-автомобиль-и-смартфон) · [**История изменений**](CHANGELOG.md)
+[**Скачать APK**](https://github.com/XAHZX6R/Anti-Macan/releases/latest) · [**Онлайн-установщик (WebADB)**](https://xahzx6r.github.io/Anti-Macan/) · [**История изменений**](CHANGELOG.md)
 
 </div>
 
@@ -66,8 +66,8 @@
 
 ## Установка на автомобиль и смартфон
 
-### Способ 1. Веб-установщик «в 1 клик» по кабелю USB / Android OTG (`installer/web/`)
-Без установки программ на компьютер — откройте `installer/web/index.html` (или страницу GitHub Pages) в **Chrome, Edge или Яндекс.Браузере** с ноутбука или Android-смартфона по кабелю OTG:
+### Способ 1. Веб-установщик «в 1 клик» по кабелю USB / Android OTG
+Без установки программ на компьютер — откройте [**xahzx6r.github.io/Anti-Macan**](https://xahzx6r.github.io/Anti-Macan/) (или локальный `installer/web/index.html`) в **Chrome, Edge или Яндекс.Браузере** с ноутбука или Android-смартфона по кабелю OTG:
 1. Выберите свою марку авто в списке (**Changan, Geely, Haval/Tank, Chery/Exeed/Omoda/Jaecoo, Lixiang/Voyah/BYD/Zeekr, Teyes/Topway/FYT**) — появятся точные шаги включения ADB.
 2. Нажмите **«Подключить магнитолу и установить»** — браузер сам зальёт APK, выдаст `allow_listener` (не затирая соседние сервисы ГУ через безопасный fallback в `Settings.Secure`), добавит в белый список энергосбережения и запустит фильтр.
 
