@@ -110,7 +110,7 @@ public final class AntiMacanBootService extends Service {
             nm.createNotificationChannel(ch);
         }
         Notification notif = new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_media_next)
+                .setSmallIcon(R.drawable.ic_stat_antimacan)
                 .setContentTitle("Анти-Макан")
                 .setContentText("Фоновый фильтр исполнителей активен")
                 .setOngoing(true)

@@ -3,6 +3,7 @@ package com.changan.antimacan;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -25,12 +26,13 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.changan.antimacan.core.AntiMacanConfig;
 import com.changan.antimacan.core.ArtistBlockMatcher;
+import com.changan.antimacan.core.UiLayoutAdvisor;
 import java.util.List;
 
 /**
- * Автомобильный интерфейс «Анти-Макан» под экран 1920x720:
- * - слева: ОГРОМНЫЙ тумблер ВКЛ/ВЫКЛ + живой статус текущего трека и счётчик пропусков;
- * - справа: поле ввода с клавиатуры + управление списком запрещённых исполнителей (по умолчанию MACAN).
+ * Адаптивный интерфейс «Анти-Макан» для автомобильных ГУ (1920x720 / 1280x720) и Android-смартфонов:
+ * - в горизонтальном режиме ГУ/планшета: две карточки рядом (слева огромный тумблер, справа список артистов);
+ * - в портретном режиме смартфона: вертикальная прокручиваемая раскладка одной колонкой.
  */
 public final class MainActivity extends Activity implements MediaWatchListenerService.LiveUiListener {
     private static final int COLOR_BG = Color.parseColor("#0B0F14");
@@ -88,6 +90,20 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        String draft = artistInput != null && artistInput.getText() != null
+                ? artistInput.getText().toString() : "";
+        setContentView(buildLayout());
+        if (!draft.isEmpty() && artistInput != null) {
+            artistInput.setText(draft);
+            artistInput.setSelection(draft.length());
+        }
+        renderConfigState();
+        MediaWatchListenerService.setUiListener(this, this);
+    }
+
+    @Override
     public void onStateUpdated(
             final String nowPlayingText,
             final String lastSkipText,
@@ -104,24 +120,39 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     }
 
     private View buildLayout() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.HORIZONTAL);
-        root.setBackgroundColor(COLOR_BG);
-        root.setPadding(dp(20), dp(16), dp(20), dp(16));
+        Configuration resCfg = getResources().getConfiguration();
+        int widthDp = resCfg.screenWidthDp;
+        int heightDp = resCfg.screenHeightDp;
+        boolean twoColumn = UiLayoutAdvisor.isTwoColumnDashboard(widthDp, heightDp);
+        int toggleHeightDp = UiLayoutAdvisor.recommendedToggleHeightDp(twoColumn, heightDp);
 
-        // ── ЛЕВАЯ КОЛОНКА: ОГРОМНЫЙ ТУМБЛЕР ──
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(twoColumn ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        container.setBackgroundColor(COLOR_BG);
+        int padH = dp(twoColumn ? 20 : 14);
+        int padV = dp(twoColumn ? 16 : 14);
+        container.setPadding(padH, padV, padH, padV);
+
+        // ── КАРТОЧКА 1: ОГРОМНЫЙ ТУМБЛЕР ──
         LinearLayout leftCard = makeCard();
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.MATCH_PARENT, 1.05f);
-        leftLp.rightMargin = dp(16);
-        leftCard.setLayoutParams(leftLp);
+        if (twoColumn) {
+            LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1.05f);
+            leftLp.rightMargin = dp(16);
+            leftCard.setLayoutParams(leftLp);
+        } else {
+            LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            leftLp.bottomMargin = dp(14);
+            leftCard.setLayoutParams(leftLp);
+        }
         leftCard.setGravity(Gravity.CENTER_HORIZONTAL);
 
         TextView appTitle = new TextView(this);
         appTitle.setText("АНТИ-МАКАН • ФИЛЬТР ИСПОЛНИТЕЛЕЙ");
         appTitle.setTextColor(COLOR_TEXT);
         appTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, twoColumn ? 20 : 18);
         appTitle.setGravity(Gravity.CENTER);
         leftCard.addView(appTitle);
 
@@ -144,19 +175,27 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         LinearLayout centerWrap = new LinearLayout(this);
         centerWrap.setOrientation(LinearLayout.VERTICAL);
         centerWrap.setGravity(Gravity.CENTER);
-        leftCard.addView(centerWrap, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        if (twoColumn) {
+            leftCard.addView(centerWrap, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        } else {
+            LinearLayout.LayoutParams cwLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cwLp.topMargin = dp(12);
+            cwLp.bottomMargin = dp(8);
+            leftCard.addView(centerWrap, cwLp);
+        }
 
         hugeToggleBox = new LinearLayout(this);
         hugeToggleBox.setOrientation(LinearLayout.VERTICAL);
         hugeToggleBox.setGravity(Gravity.CENTER);
         hugeToggleBox.setClickable(true);
         hugeToggleBox.setFocusable(true);
-        hugeToggleBox.setPadding(dp(28), dp(24), dp(28), dp(24));
+        hugeToggleBox.setPadding(dp(20), dp(20), dp(20), dp(20));
         LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(230));
-        toggleLp.leftMargin = dp(18);
-        toggleLp.rightMargin = dp(18);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(toggleHeightDp));
+        toggleLp.leftMargin = dp(twoColumn ? 18 : 6);
+        toggleLp.rightMargin = dp(twoColumn ? 18 : 6);
         hugeToggleBox.setLayoutParams(toggleLp);
         hugeToggleBox.setOnClickListener(v -> {
             config = config.withEnabled(!config.isEnabled());
@@ -168,7 +207,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         hugeToggleStateText = new TextView(this);
         hugeToggleStateText.setTextColor(COLOR_TEXT);
         hugeToggleStateText.setTypeface(Typeface.DEFAULT_BOLD);
-        hugeToggleStateText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44);
+        hugeToggleStateText.setTextSize(TypedValue.COMPLEX_UNIT_SP, twoColumn ? 44 : 34);
         hugeToggleStateText.setGravity(Gravity.CENTER);
         hugeToggleBox.addView(hugeToggleStateText);
 
@@ -211,7 +250,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         telemetryBox.addView(nowPlayingView);
 
         LinearLayout statsRow = new LinearLayout(this);
-        statsRow.setOrientation(LinearLayout.HORIZONTAL);
+        statsRow.setOrientation(twoColumn ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         statsRow.setPadding(0, dp(4), 0, 0);
 
         skippedCounterView = new TextView(this);
@@ -223,7 +262,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         lastSkippedView = new TextView(this);
         lastSkippedView.setTextColor(COLOR_MUTED);
         lastSkippedView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        lastSkippedView.setPadding(dp(14), 0, 0, 0);
+        lastSkippedView.setPadding(twoColumn ? dp(14) : 0, twoColumn ? 0 : dp(2), 0, 0);
         lastSkippedView.setSingleLine(true);
         statsRow.addView(lastSkippedView);
 
@@ -231,11 +270,16 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         leftCard.addView(telemetryBox, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // ── ПРАВАЯ КОЛОНКА: ПОЛЕ ВВОДА И СПИСОК ИСПОЛНИТЕЛЕЙ ──
+        // ── КАРТОЧКА 2: ПОЛЕ ВВОДА И СПИСОК ИСПОЛНИТЕЛЕЙ ──
         LinearLayout rightCard = makeCard();
-        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.MATCH_PARENT, 0.95f);
-        rightCard.setLayoutParams(rightLp);
+        if (twoColumn) {
+            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 0.95f);
+            rightCard.setLayoutParams(rightLp);
+        } else {
+            rightCard.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
         LinearLayout listHeaderRow = new LinearLayout(this);
         listHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -304,17 +348,31 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         hintSub.setPadding(0, dp(6), 0, dp(8));
         rightCard.addView(hintSub);
 
-        ScrollView listScroll = new ScrollView(this);
-        listScroll.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         artistListContainer = new LinearLayout(this);
         artistListContainer.setOrientation(LinearLayout.VERTICAL);
-        listScroll.addView(artistListContainer);
-        rightCard.addView(listScroll);
+        if (twoColumn) {
+            ScrollView listScroll = new ScrollView(this);
+            listScroll.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            listScroll.addView(artistListContainer);
+            rightCard.addView(listScroll);
+        } else {
+            rightCard.addView(artistListContainer, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
-        root.addView(leftCard);
-        root.addView(rightCard);
-        return root;
+        container.addView(leftCard);
+        container.addView(rightCard);
+
+        if (twoColumn) {
+            return container;
+        }
+        ScrollView outerScroll = new ScrollView(this);
+        outerScroll.setBackgroundColor(COLOR_BG);
+        outerScroll.setFillViewport(true);
+        outerScroll.addView(container, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return outerScroll;
     }
 
     private void onSubmitArtistInput() {

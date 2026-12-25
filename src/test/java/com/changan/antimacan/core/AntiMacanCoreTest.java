@@ -23,6 +23,8 @@ public final class AntiMacanCoreTest {
         testConsecutivePlaylistSkippingUntilAllowedArtist();
         testToggleOffAndStuckRepeatOneProtection();
         testFullLastStateMemoryAndLegacyMigration();
+        testMediaSourceFormatterAllKnownAndEdgeCases();
+        testUiLayoutAdvisorHeadUnitAndSmartphoneModes();
         System.out.println("ALL ANTI-MACAN TESTS PASSED: " + passed + " checks OK");
     }
 
@@ -183,6 +185,54 @@ public final class AntiMacanCoreTest {
         AntiMacanConfig afterRebootOff = AntiMacanConfig.fromMap(toggledOff.toMap());
         assertEquals(false, afterRebootOff.isEnabled(), "Выключенный тумблер не сбрасывается в ВКЛ после ребута");
         assertEquals(false, afterRebootOff.isAutostartEnabled(), "Флаг автозапуска сохраняется");
+    }
+
+    private static void testMediaSourceFormatterAllKnownAndEdgeCases() {
+        assertEquals("Медиа", MediaSourceFormatter.friendlySource(null), "Null пакет -> Медиа");
+        assertEquals("Медиа", MediaSourceFormatter.friendlySource("   "), "Пустой пакет -> Медиа");
+        assertEquals("Bluetooth телефон", MediaSourceFormatter.friendlySource("com.android.bluetooth"), "A2DP/AVRCP Bluetooth");
+        assertEquals("Bluetooth телефон", MediaSourceFormatter.friendlySource("com.incall.apps.btmusic"), "ГУ Bluetooth Музыка");
+        assertEquals("Яндекс Музыка", MediaSourceFormatter.friendlySource("ru.yandex.music"), "Яндекс Музыка (смартфон)");
+        assertEquals("Яндекс Музыка", MediaSourceFormatter.friendlySource("com.siren.player"), "Яндекс Музыка (siren)");
+        assertEquals("Spotify", MediaSourceFormatter.friendlySource("com.spotify.music"), "Spotify");
+        assertEquals("VK Музыка", MediaSourceFormatter.friendlySource("com.uma.musicvk"), "VK Музыка");
+        assertEquals("VK Музыка", MediaSourceFormatter.friendlySource("com.vkontakte.android"), "Клиент VK");
+        assertEquals("YouTube Music", MediaSourceFormatter.friendlySource("com.google.android.apps.youtube.music"), "YouTube Music");
+        assertEquals("YouTube", MediaSourceFormatter.friendlySource("com.google.android.youtube"), "YouTube");
+        assertEquals("Apple Music", MediaSourceFormatter.friendlySource("com.apple.android.music"), "Apple Music");
+        assertEquals("Звук", MediaSourceFormatter.friendlySource("com.sberzvuk.app"), "СберЗвук / Звук");
+        assertEquals("МТС Музыка", MediaSourceFormatter.friendlySource("ru.mts.music"), "МТС Музыка");
+        assertEquals("Telegram", MediaSourceFormatter.friendlySource("org.telegram.messenger"), "Telegram плеер");
+        assertEquals("CarPlay", MediaSourceFormatter.friendlySource("com.zjinnova.zlink"), "ZLink CarPlay");
+        assertEquals("CarPlay", MediaSourceFormatter.friendlySource("cn.manstep.phonemirrorBox.autokit"), "AutoKit CarPlay");
+        assertEquals("Android Auto", MediaSourceFormatter.friendlySource("com.google.android.projection.gearhead"), "Android Auto");
+        assertEquals("Poweramp", MediaSourceFormatter.friendlySource("com.maxmpz.audioplayer.poweramp"), "Poweramp");
+        assertEquals("AIMP", MediaSourceFormatter.friendlySource("com.aimp.player"), "AIMP");
+        assertEquals("VLC", MediaSourceFormatter.friendlySource("org.videolan.vlc"), "VLC");
+        assertEquals("org.custom.indieplayer", MediaSourceFormatter.friendlySource("  org.custom.indieplayer  "), "Неизвестный пакет сохраняется");
+    }
+
+    private static void testUiLayoutAdvisorHeadUnitAndSmartphoneModes() {
+        // Широкие экраны автомобильных ГУ и планшетов -> 2 колонки
+        assertEquals(true, UiLayoutAdvisor.isTwoColumnDashboard(1920, 720), "ГУ Changan 1920x720 -> 2 колонки");
+        assertEquals(true, UiLayoutAdvisor.isTwoColumnDashboard(1280, 720), "ГУ 1280x720 -> 2 колонки");
+        assertEquals(true, UiLayoutAdvisor.isTwoColumnDashboard(680, 800), "Граница планшета 680dp -> 2 колонки");
+        // Смартфоны в горизонтальном режиме -> 2 колонки от 560dp
+        assertEquals(true, UiLayoutAdvisor.isTwoColumnDashboard(844, 390), "Смартфон горизонтально 844x390 -> 2 колонки");
+        assertEquals(true, UiLayoutAdvisor.isTwoColumnDashboard(560, 360), "Граница 560x360 -> 2 колонки");
+        assertEquals(false, UiLayoutAdvisor.isTwoColumnDashboard(559, 360), "Узкий ландшафт 559x360 -> 1 колонка");
+        // Смартфоны в портретном режиме -> 1 колонка с прокруткой
+        assertEquals(false, UiLayoutAdvisor.isTwoColumnDashboard(360, 800), "Смартфон портрет 360x800 -> 1 колонка");
+        assertEquals(false, UiLayoutAdvisor.isTwoColumnDashboard(412, 915), "Смартфон портрет 412x915 -> 1 колонка");
+        assertEquals(false, UiLayoutAdvisor.isTwoColumnDashboard(679, 900), "Граница 679x900 -> 1 колонка");
+        assertEquals(false, UiLayoutAdvisor.isTwoColumnDashboard(0, 0), "Нулевые размеры безопасны");
+        assertEquals(false, UiLayoutAdvisor.isTwoColumnDashboard(-100, -200), "Отрицательные размеры безопасны");
+
+        // Рекомендованная высота огромного тумблера
+        assertEquals(230, UiLayoutAdvisor.recommendedToggleHeightDp(true, 720), "ГУ 720dp -> тумблер 230dp");
+        assertEquals(164, UiLayoutAdvisor.recommendedToggleHeightDp(true, 360), "Низкий ландшафт телефона -> тумблер 164dp");
+        assertEquals(196, UiLayoutAdvisor.recommendedToggleHeightDp(false, 844), "Портрет смартфона -> тумблер 196dp");
+        assertEquals(168, UiLayoutAdvisor.recommendedToggleHeightDp(false, 580), "Компактный портрет -> тумблер 168dp");
     }
 
     private static void assertTrue(boolean cond, String msg) {

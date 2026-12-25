@@ -17,6 +17,7 @@ import android.util.Log;
 import android.view.KeyEvent;
 import com.changan.antimacan.core.AntiMacanConfig;
 import com.changan.antimacan.core.ArtistBlockMatcher;
+import com.changan.antimacan.core.MediaSourceFormatter;
 import com.changan.antimacan.core.TrackSkipGuard;
 import java.util.HashMap;
 import java.util.List;
@@ -338,12 +339,7 @@ public final class MediaWatchListenerService extends NotificationListenerService
     }
 
     private static String friendlySource(String pkg) {
-        if (pkg == null) return "Медиа";
-        if (pkg.contains("bluetooth")) return "Bluetooth телефон";
-        if (pkg.contains("siren") || pkg.contains("yandex.music")) return "Яндекс.Музыка";
-        if (pkg.contains("spotify")) return "Spotify";
-        if (pkg.contains("diplay") || pkg.contains("carplay")) return "CarPlay";
-        return pkg;
+        return MediaSourceFormatter.friendlySource(pkg);
     }
 
     private static String strMeta(MediaMetadata meta, String key) {
