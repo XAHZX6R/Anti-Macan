@@ -18,19 +18,22 @@
 
 ---
 
-## Живые скриншоты (`v1.4.0`)
+## Живые скриншоты (`v1.4.1`)
 
 Настоящие снимки интерфейса из Android Emulator (`1920×720` ГУ и `1080×2340` смартфон) — без макетов и рендеров.
 
 ### Автомагнитола / головное устройство (`1920×720`)
 ![Интерфейс Анти-Макан на экране автомагнитолы 1920x720](docs/screen-headunit.png)
 
-### Смартфон: пульт (светлая / тёмная тема) и раздел «Настройки и журнал»
+### Смартфон: пульт, карточка итогов для Stories/Telegram и раздел «Настройки и журнал»
 <table>
   <tr>
-    <td width="33%" align="center"><img src="docs/screen-phone-light.png" alt="Анти-Макан на смартфоне — светлая тема" width="240"/><br/><sub>Пульт (день)</sub></td>
-    <td width="33%" align="center"><img src="docs/screen-phone-dark.png" alt="Анти-Макан на смартфоне — тёмная тема" width="240"/><br/><sub>Пульт (ночь)</sub></td>
-    <td width="33%" align="center"><img src="docs/screen-settings-phone.png" alt="Анти-Макан — настройки и журнал" width="240"/><br/><sub>Настройки и журнал</sub></td>
+    <td width="50%" align="center"><img src="docs/screen-phone-light.png" alt="Анти-Макан на смартфоне — светлая тема" width="260"/><br/><sub>Пульт (день)</sub></td>
+    <td width="50%" align="center"><img src="docs/screen-phone-dark.png" alt="Анти-Макан на смартфоне — тёмная тема" width="260"/><br/><sub>Пульт (ночь)</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="docs/screen-share-card.png" alt="Анти-Макан — превью карточки итогов" width="260"/><br/><sub>Карточка итогов для Stories / Telegram</sub></td>
+    <td width="50%" align="center"><img src="docs/screen-settings-phone.png" alt="Анти-Макан — настройки и журнал" width="260"/><br/><sub>Настройки и журнал</sub></td>
   </tr>
 </table>
 

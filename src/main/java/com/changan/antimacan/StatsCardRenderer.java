@@ -1,16 +1,32 @@
 package com.changan.antimacan;
 
+import android.app.Activity;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
 import com.changan.antimacan.core.AntiMacanConfig;
 import com.changan.antimacan.core.UiLayoutAdvisor;
+import com.changan.antimacan.core.UiThemeTokens;
+import com.changan.antimacan.ui.InstrumentViews;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.List;
@@ -48,6 +64,122 @@ public final class StatsCardRenderer {
         Intent chooser = Intent.createChooser(send, "Поделиться карточкой итогов");
         chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         ctx.startActivity(chooser);
+    }
+
+    public static Bitmap renderPreviewBitmap(AntiMacanConfig cfg) {
+        Bitmap full = render(cfg);
+        try {
+            return Bitmap.createScaledBitmap(full, 540, 675, true);
+        } finally {
+            full.recycle();
+        }
+    }
+
+    public static void showShareCardDialog(
+            Activity activity,
+            AntiMacanConfig cfg,
+            UiThemeTokens tokens,
+            Runnable onOpenHistory) {
+        if (activity == null || activity.isFinishing()) {
+            return;
+        }
+        final Dialog dialog = new Dialog(activity);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = InstrumentViews.dp(activity, 16);
+        box.setPadding(pad, pad, pad, pad);
+        box.setBackground(InstrumentViews.roundedBox(activity, tokens.panelBg, tokens.panelHighlight, 20, 1));
+
+        LinearLayout head = new LinearLayout(activity);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(activity);
+        title.setText("КАРТОЧКА ИТОГОВ");
+        title.setTextColor(tokens.textPrimary);
+        title.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        title.setLetterSpacing(0.06f);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button closeX = InstrumentViews.makeOutlineButton(activity, tokens, "×");
+        closeX.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        closeX.setPadding(InstrumentViews.dp(activity, 10), 0, InstrumentViews.dp(activity, 10), 0);
+        closeX.setOnClickListener(v -> dialog.dismiss());
+        head.addView(closeX, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, InstrumentViews.dp(activity, 32)));
+        box.addView(head);
+
+        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        int maxImgH = Math.max(InstrumentViews.dp(activity, 200), (dm.heightPixels * 54) / 100);
+        final Bitmap preview = renderPreviewBitmap(cfg);
+        final ImageView previewView = new ImageView(activity);
+        previewView.setImageBitmap(preview);
+        previewView.setAdjustViewBounds(true);
+        previewView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        previewView.setMaxHeight(maxImgH);
+        LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        imgLp.topMargin = InstrumentViews.dp(activity, 12);
+        imgLp.bottomMargin = InstrumentViews.dp(activity, 14);
+        box.addView(previewView, imgLp);
+
+        Button sendBtn = InstrumentViews.makeAccentButton(activity, tokens, "Отправить в Stories / Telegram");
+        sendBtn.setOnClickListener(v -> {
+            try {
+                shareStatsCard(activity, cfg);
+                dialog.dismiss();
+            } catch (Throwable t) {
+                Toast.makeText(activity, "Не удалось сформировать карточку для отправки", Toast.LENGTH_SHORT).show();
+            }
+        });
+        box.addView(sendBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, InstrumentViews.dp(activity, 46)));
+
+        LinearLayout footerRow = new LinearLayout(activity);
+        footerRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fLp.topMargin = InstrumentViews.dp(activity, 8);
+
+        if (onOpenHistory != null) {
+            Button logBtn = InstrumentViews.makeOutlineButton(
+                    activity, tokens, "Журнал (" + cfg.getSkipHistory().size() + ")");
+            logBtn.setOnClickListener(v -> {
+                dialog.dismiss();
+                onOpenHistory.run();
+            });
+            LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+                    0, InstrumentViews.dp(activity, 38), 1f);
+            lLp.rightMargin = InstrumentViews.dp(activity, 8);
+            footerRow.addView(logBtn, lLp);
+        }
+
+        Button closeBtn = InstrumentViews.makeOutlineButton(activity, tokens, "Закрыть");
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        footerRow.addView(closeBtn, new LinearLayout.LayoutParams(
+                onOpenHistory != null ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
+                InstrumentViews.dp(activity, 38),
+                onOpenHistory != null ? 1f : 0f));
+        box.addView(footerRow, fLp);
+
+        dialog.setContentView(box);
+        Window win = dialog.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int targetW = Math.min(dm.widthPixels - InstrumentViews.dp(activity, 28),
+                    InstrumentViews.dp(activity, 430));
+            win.setLayout(targetW, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.setOnDismissListener(d -> {
+            previewView.setImageDrawable(null);
+            if (!preview.isRecycled()) {
+                preview.recycle();
+            }
+        });
+        dialog.show();
     }
 
     private static Bitmap render(AntiMacanConfig cfg) {

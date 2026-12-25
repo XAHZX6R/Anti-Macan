@@ -130,14 +130,14 @@ public final class SettingsActivity extends Activity {
             columns.addView(rightCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
             root.addView(columns, cLp);
         } else {
-            LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            colLp.topMargin = dp(12);
-            root.addView(leftCol, colLp);
             LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             hLp.topMargin = dp(12);
             root.addView(rightCol, hLp);
+            LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            colLp.topMargin = dp(12);
+            root.addView(leftCol, colLp);
         }
 
         outerScroll = new ScrollView(this);
@@ -391,13 +391,7 @@ public final class SettingsActivity extends Activity {
 
         FlowChipLayout actions = new FlowChipLayout(this, dp(8), dp(8));
         Button shareCardBtn = InstrumentViews.makeAccentButton(this, tokens, "Поделиться карточкой итогов");
-        shareCardBtn.setOnClickListener(v -> {
-            try {
-                StatsCardRenderer.shareStatsCard(this, config);
-            } catch (Throwable t) {
-                Toast.makeText(this, "Не удалось сформировать карточку для отправки", Toast.LENGTH_SHORT).show();
-            }
-        });
+        shareCardBtn.setOnClickListener(v -> StatsCardRenderer.showShareCardDialog(this, config, tokens, null));
         actions.addView(shareCardBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
 
         Button clearBtn = InstrumentViews.makeOutlineButton(this, tokens, "Очистить журнал");

@@ -628,6 +628,10 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         LinearLayout statsTextCol = new LinearLayout(this);
         statsTextCol.setOrientation(twoColumn ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         statsTextCol.setGravity(twoColumn ? Gravity.CENTER_VERTICAL : Gravity.START);
+        statsTextCol.setClickable(true);
+        statsTextCol.setFocusable(true);
+        statsTextCol.setContentDescription("Открыть журнал перехватов");
+        statsTextCol.setOnClickListener(v -> openSettings(true));
 
         oledOdometerView = new TextView(this);
         oledOdometerView.setTextColor(0xFFFF7A4D);
@@ -649,20 +653,22 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
 
         statsRow.addView(statsTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button logBtn = new Button(this);
-        logBtn.setText("Журнал");
-        logBtn.setAllCaps(false);
-        logBtn.setTextColor(tokens.oledTextPrimary);
-        logBtn.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        logBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        logBtn.setPadding(dp(10), 0, dp(10), 0);
-        logBtn.setStateListAnimator(null);
-        logBtn.setBackground(InstrumentViews.roundedBox(this, 0xFF23262C, 0xFF353942, 7, 1));
-        logBtn.setOnClickListener(v -> openSettings(true));
-        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
-        logLp.leftMargin = dp(8);
-        statsRow.addView(logBtn, logLp);
+        Button shareBtn = new Button(this);
+        shareBtn.setText(twoColumn ? "Поделиться итогами" : "Поделиться");
+        shareBtn.setAllCaps(false);
+        shareBtn.setTextColor(0xFF111214);
+        shareBtn.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        shareBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        shareBtn.setPadding(dp(12), 0, dp(12), 0);
+        shareBtn.setStateListAnimator(null);
+        shareBtn.setBackground(InstrumentViews.rippleBox(this, tokens, 0xFFFF5722, 0xFFFF5722, 9, 0));
+        shareBtn.setContentDescription("Поделиться карточкой итогов");
+        shareBtn.setOnClickListener(v -> StatsCardRenderer.showShareCardDialog(
+                this, config, tokens, () -> openSettings(true)));
+        LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        shareLp.leftMargin = dp(8);
+        statsRow.addView(shareBtn, shareLp);
 
         well.addView(statsRow);
         return well;
@@ -1081,7 +1087,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             banCurrentBtn.setVisibility(canBan ? View.VISIBLE : View.GONE);
         }
         if (oledOdometerView != null) {
-            oledOdometerView.setText("ОТБИТО " + UiLayoutAdvisor.formatOdometer(skippedCount));
+            oledOdometerView.setText("ОТБИТО " + UiLayoutAdvisor.formatOdometer(skippedCount) + "  ›");
         }
         if (oledLastSkipView != null) {
             oledLastSkipView.setText(lastSkipInfo == null || lastSkipInfo.isEmpty()
