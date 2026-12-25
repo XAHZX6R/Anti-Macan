@@ -1,13 +1,13 @@
 <div align="center">
 
-<img src="docs/banner.svg" alt="Анти-Макан — системный фильтр исполнителей для Android и автомагнитол" width="100%"/>
+<img src="docs/banner.png" alt="Анти-Макан — системный фильтр исполнителей для Android и автомагнитол" width="100%"/>
 
 <br/>
 
 [![Release](https://img.shields.io/github/v/release/XAHZX6R/Anti-Macan?style=for-the-badge&label=APK%20Release&color=198754)](https://github.com/XAHZX6R/Anti-Macan/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/XAHZX6R/Anti-Macan/ci.yml?branch=main&style=for-the-badge&label=Tests%20%26%20Build)](https://github.com/XAHZX6R/Anti-Macan/actions/workflows/ci.yml)
 [![Android](https://img.shields.io/badge/Android-8.0%E2%80%9315%20(API%2026%2B)-3DD598?style=for-the-badge&logo=android&logoColor=white)](#установка)
-[![APK Size](https://img.shields.io/badge/APK-~30%20KB-2F81F7?style=for-the-badge)](#сборка-из-исходников)
+[![APK Size](https://img.shields.io/badge/APK-~37%20KB-2F81F7?style=for-the-badge)](#сборка-из-исходников)
 [![Zero Internet](https://img.shields.io/badge/Network-0%20Permissions-E5534B?style=for-the-badge)](#приватность-и-безопасность)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F0F6FC?style=for-the-badge)](LICENSE)
 
@@ -30,7 +30,7 @@
   - строгое сравнение по границам слов — **ноль ложных срабатываний** на похожие слова (`Macaroni Union` играет спокойно).
 - **Проматывает хоть целый альбом подряд за `0 мс`** — автомат `TrackSkipGuard` переключает каждый новый заблокированный трек мгновенно, учитывает задержку обновления тегов Bluetooth AVRCP (`1.2 с`) и сам ставит плеер на паузу, если трек зациклен на `Repeat-1`.
 - **Автозапуск с зажиганием и энергонезависимая память** — стартует на раннем `LOCKED_BOOT_COMPLETED` (Direct Boot), хранит состояние тумблера, список артистов и счётчик отбитых треков в `Device-Protected Storage` и удерживает привязку через лёгкий сторожевой сервис против агрессивных штатных киллеров ГУ (Changan, Geely, Haval, Teyes, Topway и др.).
-- **Чистый нативный код (~30 КБ APK)** — `0` сторонних библиотек, `0` рекламы, `0` сетевых разрешений (в манифесте физически отсутствует `INTERNET`).
+- **Чистый нативный код (~37 КБ APK)** — `0` сторонних библиотек, `0` рекламы, `0` сетевых разрешений (в манифесте физически отсутствует `INTERNET`).
 
 ---
 
@@ -55,7 +55,7 @@
 - **Смартфон (портрет)** — удобная вертикальная раскладка одной колонкой.
 
 <div align="center">
-  <img src="docs/ui-preview.svg" alt="Макет интерфейса Анти-Макан на ГУ и смартфоне" width="100%"/>
+  <img src="docs/ui-preview.png" alt="Интерфейс Анти-Макан на экране автомагнитолы ГУ и на смартфоне" width="100%"/>
 </div>
 
 ---
@@ -101,7 +101,7 @@ cd Anti-Macan
 ./build.sh
 ```
 
-Готовый подписанный пакет появится в `dist/Anti-Macan-v1.2.0.apk` (и `dist/Anti-Macan.apk`).
+Готовый подписанный пакет появится в `dist/Anti-Macan-v1.2.1.apk` (и `dist/Anti-Macan.apk`).
 
 Для подписи собственным релизным ключом передайте переменные окружения:
 ```bash

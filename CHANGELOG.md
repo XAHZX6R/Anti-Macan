@@ -3,6 +3,12 @@
 Все заметные изменения проекта **Анти-Макан** фиксируются в этом файле.
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), проект следует [Semantic Versioning](https://semver.org/lang/ru/).
 
+## [1.2.1] - 2026-12-25
+
+### Исправлено
+- Устранено предупреждение устаревшего флага `InputMethodManager.SHOW_IMPLICIT` при компиляции под новейший Android SDK API 36 с флагом `-Werror` в GitHub Actions CI.
+- Обновлены Retina-иллюстрации баннера и превью интерфейса (`docs/banner.png`, `docs/ui-preview.png`) для одинакового отображения шрифтов и отступов во всех браузерах и мобильных клиентах GitHub.
+
 ## [1.2.0] - 2026-12-25
 
 ### Добавлено

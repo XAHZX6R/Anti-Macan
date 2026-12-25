@@ -542,7 +542,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     private void showKeyboard(View target) {
         try {
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) imm.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT);
+            if (imm != null) imm.showSoftInput(target, 0);
         } catch (Throwable ignored) {
         }
     }
