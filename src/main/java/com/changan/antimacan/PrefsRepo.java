@@ -60,5 +60,6 @@ public final class PrefsRepo {
             ed.putString(e.getKey(), e.getValue());
         }
         ed.commit();
+        SystemSurfacesSync.notifyAll(ctx);
     }
 }

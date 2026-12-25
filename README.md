@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/XAHZX6R/Anti-Macan?style=flat-square&label=Release&color=FF5722)](https://github.com/XAHZX6R/Anti-Macan/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/XAHZX6R/Anti-Macan/ci.yml?branch=main&style=flat-square&label=Build%20%26%20Tests)](https://github.com/XAHZX6R/Anti-Macan/actions/workflows/ci.yml)
 [![Android](https://img.shields.io/badge/Android-8.0%E2%80%9315%20(API%2026%2B)-1A1C20?style=flat-square)](#установка-на-автомобиль-и-смартфон)
-[![APK](https://img.shields.io/badge/APK-~49%20KB-1A1C20?style=flat-square)](#сборка-из-исходников)
+[![APK](https://img.shields.io/badge/APK-~77%20KB-1A1C20?style=flat-square)](#сборка-из-исходников)
 [![Permissions](https://img.shields.io/badge/Network-0%20permissions-1A1C20?style=flat-square)](#приватность-и-безопасность)
 [![License: MIT](https://img.shields.io/badge/License-MIT-1A1C20?style=flat-square)](LICENSE)
 
@@ -18,18 +18,19 @@
 
 ---
 
-## Живые скриншоты (`v1.3.2`)
+## Живые скриншоты (`v1.4.0`)
 
 Настоящие снимки интерфейса из Android Emulator (`1920×720` ГУ и `1080×2340` смартфон) — без макетов и рендеров.
 
 ### Автомагнитола / головное устройство (`1920×720`)
 ![Интерфейс Анти-Макан на экране автомагнитолы 1920x720](docs/screen-headunit.png)
 
-### Смартфон: светлая и тёмная темы (автопереключение по системе)
+### Смартфон: пульт (светлая / тёмная тема) и раздел «Настройки и журнал»
 <table>
   <tr>
-    <td width="50%" align="center"><img src="docs/screen-phone-light.png" alt="Анти-Макан на смартфоне — светлая тема" width="320"/><br/><sub>Дневная тема (тёплый алюминий)</sub></td>
-    <td width="50%" align="center"><img src="docs/screen-phone-dark.png" alt="Анти-Макан на смартфоне — тёмная тема" width="320"/><br/><sub>Ночная тема (матовый графит)</sub></td>
+    <td width="33%" align="center"><img src="docs/screen-phone-light.png" alt="Анти-Макан на смартфоне — светлая тема" width="240"/><br/><sub>Пульт (день)</sub></td>
+    <td width="33%" align="center"><img src="docs/screen-phone-dark.png" alt="Анти-Макан на смартфоне — тёмная тема" width="240"/><br/><sub>Пульт (ночь)</sub></td>
+    <td width="33%" align="center"><img src="docs/screen-settings-phone.png" alt="Анти-Макан — настройки и журнал" width="240"/><br/><sub>Настройки и журнал</sub></td>
   </tr>
 </table>
 
@@ -46,7 +47,14 @@
 - **Мгновенный пропуск подряд и защита от `Repeat-1`** — `TrackSkipGuard` листает весь альбом запрещённого артиста за `0 мс`, учитывает задержку обновления тегов Bluetooth AVRCP (`1.2 с`) и ставит трек на паузу, если он зациклен.
 - **Автозапуск с зажиганием и защита от киллеров ГУ** — `LOCKED_BOOT_COMPLETED` (Direct Boot), хранение всех состояний в `Device-Protected Storage` и сторожевой `requestRebind` каждые 15 с.
 - **Автовыдача доступа с подсказкой для скрытых меню** — кнопка 1-шаговой настройки открывает прямой экран доступа к уведомлениям; если производитель ГУ вырезал его, прямо внутри приложения раскрывается готовая ADB-команда с кнопкой копирования.
-- **Честные цифры**: чистая Java без внешних библиотек, **~49 КБ APK**, `0` рекламы, `0` сетевых разрешений (`INTERNET` отсутствует в манифесте).
+- **Чистый пульт и отдельный раздел «Настройки и журнал»** — на главном экране только клавиша, быстрая пауза, живое OLED-табло и блок-лист; всё остальное (автозагрузка, плитка в шторку, виджет, фильтры версий, щелчок реле, обмен списком, тема и журнал) вынесено в `Настройки`.
+- **«+ В блок» в 1 тап** — прямо с OLED-табло текущего трека добавляет исполнителя (или даёт выбрать участника фита) и сразу скипает песню.
+- **Временная пауза для пассажира** — `1 трек`, `15 мин` или `30 мин` с обратным отсчётом и автовозвратом защиты.
+- **Плитка в шторке Android (`Quick Settings Tile`) и виджет `2×1`** — переключение фильтра и счётчик прямо с рабочего стола ГУ или из шторки.
+- **Фильтры версий треков** — `Sped Up / Nightcore`, `Slowed + Reverb`, `Remix / Ремиксы`, `Live`.
+- **Обмен списками кодом `ANTIMACAN1:...` и карточка итогов PNG (`1080×1350`)** — отправка списка и красивой статистики в Stories/Telegram через системный `ACTION_SEND` без интернета.
+- **Тихий щелчок реле (`32 мс`)** — опциональное звуковое подтверждение срабатывания (по умолчанию выключено).
+- **Честные цифры**: чистая Java без внешних библиотек, **~77 КБ APK**, `0` рекламы, `0` сетевых разрешений (`INTERNET` отсутствует в манифесте).
 
 ---
 

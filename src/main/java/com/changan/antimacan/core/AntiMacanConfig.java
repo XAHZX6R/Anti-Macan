@@ -3,17 +3,19 @@ package com.changan.antimacan.core;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /**
  * Полная энергонезависимая конфигурация и память последних состояний «Анти-Макан»:
- * - состояние главного тумблера (enabled);
+ * - состояние главного тумблера (enabled) и временной паузы (на 1 трек или на N минут);
  * - флаг автозапуска с системой (autostartEnabled, по умолчанию ВКЛ);
  * - редактируемый список запрещённых исполнителей (по умолчанию предпрописан "MACAN");
- * - счётчик отбитых треков (skippedCount);
- * - информация о последнем пропущенном треке (lastSkippedInfo);
+ * - фильтры навязчивых версий треков (Sped Up, Slowed, Remix, Live);
+ * - опциональный тихий щелчок реле при перехвате;
+ * - счётчик, журнал последних 20 перехватов и топ срабатываний для карточки итогов;
  * - режим темы оформления (AUTO / DARK / LIGHT).
  */
 public final class AntiMacanConfig {
@@ -66,9 +68,25 @@ public final class AntiMacanConfig {
     public static final String KEY_SKIPPED_COUNT = "skipped_count";
     public static final String KEY_LAST_SKIPPED = "last_skipped_info";
     public static final String KEY_THEME_MODE = "theme_mode";
+    public static final String KEY_TEMP_PAUSE_UNTIL = "temp_pause_until_ms";
+    public static final String KEY_ALLOW_ONE_SIG = "allow_one_track_sig";
+    public static final String KEY_RELAY_CLICK = "relay_click_enabled";
+    public static final String KEY_BLOCK_SPED_UP = "block_sped_up";
+    public static final String KEY_BLOCK_SLOWED = "block_slowed";
+    public static final String KEY_BLOCK_REMIX = "block_remix";
+    public static final String KEY_BLOCK_LIVE = "block_live";
+    public static final String KEY_SKIP_HISTORY = "skip_history_v1";
+    public static final String KEY_HIT_COUNTS = "hit_counts_v1";
+
     public static final String DEFAULT_ARTIST = "MACAN";
     public static final String DEFAULT_LAST_SKIPPED = "Пока ни одного трека не переключено";
+    public static final String ALLOW_ONE_WILDCARD = "*";
+    public static final int MAX_HISTORY_ITEMS = 20;
+    public static final int MAX_HIT_KEYS = 50;
+    public static final long MAX_TEMP_PAUSE_WINDOW_MS = 24L * 3600_000L;
+
     private static final String SEP = "\n";
+    private static final String TAB = "\t";
 
     private final boolean enabled;
     private final boolean autostartEnabled;
@@ -76,6 +94,15 @@ public final class AntiMacanConfig {
     private final int skippedCount;
     private final String lastSkippedInfo;
     private final ThemeMode themeMode;
+    private final long tempPauseUntilMs;
+    private final String allowOneTrackSig;
+    private final boolean relayClickEnabled;
+    private final boolean blockSpedUp;
+    private final boolean blockSlowed;
+    private final boolean blockRemix;
+    private final boolean blockLive;
+    private final List<String> skipHistory;
+    private final Map<String, Integer> hitCounts;
 
     public AntiMacanConfig(
             boolean enabled,
@@ -83,7 +110,16 @@ public final class AntiMacanConfig {
             int skippedCount,
             boolean autostartEnabled,
             String lastSkippedInfo,
-            ThemeMode themeMode) {
+            ThemeMode themeMode,
+            long tempPauseUntilMs,
+            String allowOneTrackSig,
+            boolean relayClickEnabled,
+            boolean blockSpedUp,
+            boolean blockSlowed,
+            boolean blockRemix,
+            boolean blockLive,
+            List<String> skipHistory,
+            Map<String, Integer> hitCounts) {
         this.enabled = enabled;
         this.autostartEnabled = autostartEnabled;
         List<String> clean = new ArrayList<>();
@@ -100,6 +136,67 @@ public final class AntiMacanConfig {
         String trimmedInfo = lastSkippedInfo != null ? lastSkippedInfo.trim() : "";
         this.lastSkippedInfo = trimmedInfo.isEmpty() ? DEFAULT_LAST_SKIPPED : trimmedInfo;
         this.themeMode = themeMode != null ? themeMode : ThemeMode.AUTO;
+        this.tempPauseUntilMs = Math.max(0L, tempPauseUntilMs);
+        this.allowOneTrackSig = allowOneTrackSig != null ? allowOneTrackSig.trim() : "";
+        this.relayClickEnabled = relayClickEnabled;
+        this.blockSpedUp = blockSpedUp;
+        this.blockSlowed = blockSlowed;
+        this.blockRemix = blockRemix;
+        this.blockLive = blockLive;
+
+        List<String> cleanHistory = new ArrayList<>();
+        if (skipHistory != null) {
+            for (String rawLine : skipHistory) {
+                String safeLine = sanitizeSingleLine(rawLine, 140);
+                if (!safeLine.isEmpty()) {
+                    cleanHistory.add(safeLine);
+                }
+                if (cleanHistory.size() >= MAX_HISTORY_ITEMS) {
+                    break;
+                }
+            }
+        }
+        this.skipHistory = Collections.unmodifiableList(cleanHistory);
+
+        Map<String, Integer> cleanHits = new LinkedHashMap<>();
+        if (hitCounts != null) {
+            for (Map.Entry<String, Integer> e : hitCounts.entrySet()) {
+                if (cleanHits.size() >= MAX_HIT_KEYS) {
+                    break;
+                }
+                String key = sanitizeSingleLine(e.getKey(), ArtistBlockMatcher.MAX_ARTIST_LEN);
+                int val = e.getValue() != null ? e.getValue() : 0;
+                if (!key.isEmpty() && val > 0) {
+                    cleanHits.put(key, val);
+                }
+            }
+        }
+        this.hitCounts = Collections.unmodifiableMap(cleanHits);
+    }
+
+    public AntiMacanConfig(
+            boolean enabled,
+            List<String> blockedArtists,
+            int skippedCount,
+            boolean autostartEnabled,
+            String lastSkippedInfo,
+            ThemeMode themeMode) {
+        this(
+                enabled,
+                blockedArtists,
+                skippedCount,
+                autostartEnabled,
+                lastSkippedInfo,
+                themeMode,
+                0L,
+                "",
+                false,
+                false,
+                false,
+                false,
+                false,
+                Collections.emptyList(),
+                Collections.emptyMap());
     }
 
     public AntiMacanConfig(
@@ -125,6 +222,23 @@ public final class AntiMacanConfig {
                 ThemeMode.AUTO);
     }
 
+    private static String sanitizeSingleLine(String raw, int maxLen) {
+        if (raw == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c >= 0x20 && c != 0x7F && c != '\t') {
+                sb.append(c);
+            } else if (c == '\t') {
+                sb.append(' ');
+            }
+        }
+        String trimmed = sb.toString().trim();
+        return trimmed.length() > maxLen ? trimmed.substring(0, maxLen).trim() : trimmed;
+    }
+
     private static boolean containsIgnoreCase(List<String> list, String candidate) {
         String norm = ArtistBlockMatcher.normalizeLower(candidate);
         for (String item : list) {
@@ -133,6 +247,40 @@ public final class AntiMacanConfig {
             }
         }
         return false;
+    }
+
+    private AntiMacanConfig copyWith(
+            boolean newEnabled,
+            List<String> newArtists,
+            int newSkippedCount,
+            boolean newAutostart,
+            String newLastInfo,
+            ThemeMode newTheme,
+            long newTempPauseUntilMs,
+            String newAllowOneSig,
+            boolean newRelayClick,
+            boolean newBlockSpedUp,
+            boolean newBlockSlowed,
+            boolean newBlockRemix,
+            boolean newBlockLive,
+            List<String> newHistory,
+            Map<String, Integer> newHits) {
+        return new AntiMacanConfig(
+                newEnabled,
+                newArtists,
+                newSkippedCount,
+                newAutostart,
+                newLastInfo,
+                newTheme,
+                newTempPauseUntilMs,
+                newAllowOneSig,
+                newRelayClick,
+                newBlockSpedUp,
+                newBlockSlowed,
+                newBlockRemix,
+                newBlockLive,
+                newHistory,
+                newHits);
     }
 
     public boolean isEnabled() {
@@ -159,26 +307,127 @@ public final class AntiMacanConfig {
         return themeMode;
     }
 
+    public long getTempPauseUntilMs() {
+        return tempPauseUntilMs;
+    }
+
+    public String getAllowOneTrackSig() {
+        return allowOneTrackSig;
+    }
+
+    public boolean isAllowOneTrackActive() {
+        return enabled && !allowOneTrackSig.isEmpty();
+    }
+
+    public boolean isTempTimedPauseActive(long nowWallMs) {
+        return enabled
+                && tempPauseUntilMs > nowWallMs
+                && (tempPauseUntilMs - nowWallMs) <= MAX_TEMP_PAUSE_WINDOW_MS;
+    }
+
+    public int remainingTempPauseSeconds(long nowWallMs) {
+        if (!isTempTimedPauseActive(nowWallMs)) {
+            return 0;
+        }
+        return (int) Math.max(1L, (tempPauseUntilMs - nowWallMs + 999L) / 1000L);
+    }
+
+    public boolean isRelayClickEnabled() {
+        return relayClickEnabled;
+    }
+
+    public boolean isBlockSpedUp() {
+        return blockSpedUp;
+    }
+
+    public boolean isBlockSlowed() {
+        return blockSlowed;
+    }
+
+    public boolean isBlockRemix() {
+        return blockRemix;
+    }
+
+    public boolean isBlockLive() {
+        return blockLive;
+    }
+
+    public List<String> getSkipHistory() {
+        return skipHistory;
+    }
+
+    public Map<String, Integer> getHitCounts() {
+        return hitCounts;
+    }
+
+    public List<Map.Entry<String, Integer>> topHits(int limit) {
+        if (limit <= 0 || hitCounts.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Map.Entry<String, Integer>> sorted = new ArrayList<>(hitCounts.entrySet());
+        sorted.sort((a, b) -> {
+            int cmp = Integer.compare(b.getValue(), a.getValue());
+            return cmp != 0 ? cmp : a.getKey().compareToIgnoreCase(b.getKey());
+        });
+        return sorted.size() > limit ? sorted.subList(0, limit) : sorted;
+    }
+
     public AntiMacanConfig withEnabled(boolean newEnabled) {
-        return new AntiMacanConfig(newEnabled, blockedArtists, skippedCount, autostartEnabled, lastSkippedInfo, themeMode);
+        return copyWith(newEnabled, blockedArtists, skippedCount, autostartEnabled, lastSkippedInfo, themeMode,
+                0L, "", relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive, skipHistory, hitCounts);
     }
 
     public AntiMacanConfig withAutostartEnabled(boolean newAutostart) {
-        return new AntiMacanConfig(enabled, blockedArtists, skippedCount, newAutostart, lastSkippedInfo, themeMode);
+        return copyWith(enabled, blockedArtists, skippedCount, newAutostart, lastSkippedInfo, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                skipHistory, hitCounts);
     }
 
     public AntiMacanConfig withThemeMode(ThemeMode newThemeMode) {
-        return new AntiMacanConfig(
-                enabled,
-                blockedArtists,
-                skippedCount,
-                autostartEnabled,
-                lastSkippedInfo,
-                newThemeMode != null ? newThemeMode : ThemeMode.AUTO);
+        return copyWith(enabled, blockedArtists, skippedCount, autostartEnabled, lastSkippedInfo,
+                newThemeMode != null ? newThemeMode : ThemeMode.AUTO,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                skipHistory, hitCounts);
     }
 
     public AntiMacanConfig nextThemeMode() {
         return withThemeMode(themeMode.next());
+    }
+
+    public AntiMacanConfig withTempPauseMinutes(int minutes, long nowWallMs) {
+        int safeMinutes = Math.max(1, Math.min(minutes, 180));
+        long until = nowWallMs + safeMinutes * 60_000L;
+        return copyWith(true, blockedArtists, skippedCount, autostartEnabled, lastSkippedInfo, themeMode,
+                until, "", relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive, skipHistory, hitCounts);
+    }
+
+    public AntiMacanConfig withAllowOneTrack(String sigOrWildcard) {
+        String clean = sigOrWildcard != null ? sigOrWildcard.trim() : ALLOW_ONE_WILDCARD;
+        if (clean.isEmpty()) {
+            clean = ALLOW_ONE_WILDCARD;
+        }
+        return copyWith(true, blockedArtists, skippedCount, autostartEnabled, lastSkippedInfo, themeMode,
+                0L, clean, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive, skipHistory, hitCounts);
+    }
+
+    public AntiMacanConfig withClearedTempPause() {
+        if (tempPauseUntilMs == 0L && allowOneTrackSig.isEmpty()) {
+            return this;
+        }
+        return copyWith(enabled, blockedArtists, skippedCount, autostartEnabled, lastSkippedInfo, themeMode,
+                0L, "", relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive, skipHistory, hitCounts);
+    }
+
+    public AntiMacanConfig withRelayClickEnabled(boolean value) {
+        return copyWith(enabled, blockedArtists, skippedCount, autostartEnabled, lastSkippedInfo, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, value, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                skipHistory, hitCounts);
+    }
+
+    public AntiMacanConfig withVersionFilters(boolean spedUp, boolean slowed, boolean remix, boolean live) {
+        return copyWith(enabled, blockedArtists, skippedCount, autostartEnabled, lastSkippedInfo, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, spedUp, slowed, remix, live,
+                skipHistory, hitCounts);
     }
 
     public AntiMacanConfig addArtist(String rawArtist) {
@@ -188,7 +437,30 @@ public final class AntiMacanConfig {
         }
         List<String> next = new ArrayList<>(blockedArtists);
         next.add(clean);
-        return new AntiMacanConfig(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode);
+        return copyWith(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                skipHistory, hitCounts);
+    }
+
+    public AntiMacanConfig importArtists(List<String> incoming) {
+        if (incoming == null || incoming.isEmpty()) {
+            return this;
+        }
+        List<String> next = new ArrayList<>(blockedArtists);
+        int added = 0;
+        for (String raw : incoming) {
+            String clean = ArtistBlockMatcher.sanitizeEntry(raw);
+            if (!clean.isEmpty() && !containsIgnoreCase(next, clean)) {
+                next.add(clean);
+                added++;
+            }
+        }
+        if (added == 0) {
+            return this;
+        }
+        return copyWith(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                skipHistory, hitCounts);
     }
 
     public AntiMacanConfig insertArtistAt(int index, String rawArtist) {
@@ -199,7 +471,9 @@ public final class AntiMacanConfig {
         List<String> next = new ArrayList<>(blockedArtists);
         int pos = Math.max(0, Math.min(index, next.size()));
         next.add(pos, clean);
-        return new AntiMacanConfig(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode);
+        return copyWith(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                skipHistory, hitCounts);
     }
 
     public AntiMacanConfig replaceArtist(int index, String newArtist) {
@@ -213,7 +487,9 @@ public final class AntiMacanConfig {
         } else {
             next.set(index, clean);
         }
-        return new AntiMacanConfig(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode);
+        return copyWith(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                skipHistory, hitCounts);
     }
 
     public AntiMacanConfig removeArtistAt(int index) {
@@ -222,37 +498,69 @@ public final class AntiMacanConfig {
         }
         List<String> next = new ArrayList<>(blockedArtists);
         next.remove(index);
-        return new AntiMacanConfig(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode);
+        return copyWith(enabled, next, skippedCount, autostartEnabled, lastSkippedInfo, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                skipHistory, hitCounts);
     }
 
     public AntiMacanConfig resetToDefaultMacan() {
-        return new AntiMacanConfig(
-                enabled,
-                Collections.singletonList(DEFAULT_ARTIST),
-                skippedCount,
-                autostartEnabled,
-                lastSkippedInfo,
-                themeMode);
+        return copyWith(enabled, Collections.singletonList(DEFAULT_ARTIST), skippedCount, autostartEnabled,
+                lastSkippedInfo, themeMode, tempPauseUntilMs, allowOneTrackSig, relayClickEnabled,
+                blockSpedUp, blockSlowed, blockRemix, blockLive, skipHistory, hitCounts);
     }
 
     public AntiMacanConfig recordSkippedTrack(String newLastSkippedInfo) {
-        return new AntiMacanConfig(
-                enabled,
-                blockedArtists,
-                skippedCount + 1,
-                autostartEnabled,
-                newLastSkippedInfo,
-                themeMode);
+        return copyWith(enabled, blockedArtists, skippedCount + 1, autostartEnabled, newLastSkippedInfo, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                skipHistory, hitCounts);
+    }
+
+    public AntiMacanConfig recordSkippedEvent(String newLastSkippedInfo, String hitKey, String historyLine) {
+        List<String> nextHistory = new ArrayList<>(skipHistory.size() + 1);
+        String cleanLine = sanitizeSingleLine(historyLine, 140);
+        if (!cleanLine.isEmpty()) {
+            nextHistory.add(cleanLine);
+        }
+        for (String existing : skipHistory) {
+            if (nextHistory.size() >= MAX_HISTORY_ITEMS) {
+                break;
+            }
+            nextHistory.add(existing);
+        }
+
+        Map<String, Integer> nextHits = new LinkedHashMap<>(hitCounts);
+        String cleanKey = sanitizeSingleLine(hitKey, ArtistBlockMatcher.MAX_ARTIST_LEN);
+        if (!cleanKey.isEmpty()) {
+            String existingKey = null;
+            String normKey = ArtistBlockMatcher.normalizeLower(cleanKey);
+            for (String k : nextHits.keySet()) {
+                if (ArtistBlockMatcher.normalizeLower(k).equals(normKey)) {
+                    existingKey = k;
+                    break;
+                }
+            }
+            if (existingKey != null) {
+                nextHits.put(existingKey, nextHits.get(existingKey) + 1);
+            } else if (nextHits.size() < MAX_HIT_KEYS) {
+                nextHits.put(cleanKey, 1);
+            }
+        }
+
+        return copyWith(enabled, blockedArtists, skippedCount + 1, autostartEnabled, newLastSkippedInfo, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                nextHistory, nextHits);
+    }
+
+    public AntiMacanConfig clearStatistics() {
+        return copyWith(enabled, blockedArtists, 0, autostartEnabled, DEFAULT_LAST_SKIPPED, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                Collections.emptyList(), Collections.emptyMap());
     }
 
     public AntiMacanConfig withLastSkippedInfo(String info) {
-        return new AntiMacanConfig(
-                enabled,
-                blockedArtists,
-                skippedCount,
-                autostartEnabled,
-                info,
-                themeMode);
+        return copyWith(enabled, blockedArtists, skippedCount, autostartEnabled, info, themeMode,
+                tempPauseUntilMs, allowOneTrackSig, relayClickEnabled, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                skipHistory, hitCounts);
     }
 
     public Map<String, String> toMap() {
@@ -264,18 +572,46 @@ public final class AntiMacanConfig {
         map.put(KEY_SKIPPED_COUNT, Integer.toString(skippedCount));
         map.put(KEY_LAST_SKIPPED, lastSkippedInfo);
         map.put(KEY_THEME_MODE, themeMode.name());
+        map.put(KEY_TEMP_PAUSE_UNTIL, Long.toString(tempPauseUntilMs));
+        map.put(KEY_ALLOW_ONE_SIG, allowOneTrackSig);
+        map.put(KEY_RELAY_CLICK, Boolean.toString(relayClickEnabled));
+        map.put(KEY_BLOCK_SPED_UP, Boolean.toString(blockSpedUp));
+        map.put(KEY_BLOCK_SLOWED, Boolean.toString(blockSlowed));
+        map.put(KEY_BLOCK_REMIX, Boolean.toString(blockRemix));
+        map.put(KEY_BLOCK_LIVE, Boolean.toString(blockLive));
+        map.put(KEY_SKIP_HISTORY, String.join(SEP, skipHistory));
+
+        StringBuilder hitsBuf = new StringBuilder();
+        for (Map.Entry<String, Integer> e : hitCounts.entrySet()) {
+            if (hitsBuf.length() > 0) {
+                hitsBuf.append(SEP);
+            }
+            hitsBuf.append(e.getKey()).append(TAB).append(e.getValue());
+        }
+        map.put(KEY_HIT_COUNTS, hitsBuf.toString());
         return map;
+    }
+
+    private static boolean parseBool(String raw, boolean fallback) {
+        if (raw == null) {
+            return fallback;
+        }
+        String norm = raw.trim();
+        if ("true".equalsIgnoreCase(norm)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(norm)) {
+            return false;
+        }
+        return fallback;
     }
 
     public static AntiMacanConfig fromMap(Map<String, String> map) {
         if (map == null || !"true".equalsIgnoreCase(map.get(KEY_INITIALIZED))) {
             return defaults();
         }
-        String enRaw = map.get(KEY_ENABLED);
-        boolean en = (enRaw == null) || !"false".equalsIgnoreCase(enRaw.trim());
-
-        String autoRaw = map.get(KEY_AUTOSTART);
-        boolean auto = (autoRaw == null) || !"false".equalsIgnoreCase(autoRaw.trim());
+        boolean en = parseBool(map.get(KEY_ENABLED), true);
+        boolean auto = parseBool(map.get(KEY_AUTOSTART), true);
 
         String rawList = map.get(KEY_ARTISTS);
         List<String> parsed = new ArrayList<>();
@@ -295,8 +631,58 @@ public final class AntiMacanConfig {
         } catch (NumberFormatException ignored) {
         }
 
-        String lastInfo = map.get(KEY_LAST_SKIPPED);
-        ThemeMode theme = ThemeMode.parse(map.get(KEY_THEME_MODE));
-        return new AntiMacanConfig(en, parsed, count, auto, lastInfo, theme);
+        long tempUntil = 0L;
+        try {
+            String rawUntil = map.get(KEY_TEMP_PAUSE_UNTIL);
+            if (rawUntil != null) tempUntil = Long.parseLong(rawUntil.trim());
+        } catch (NumberFormatException ignored) {
+        }
+
+        List<String> history = new ArrayList<>();
+        String rawHistory = map.get(KEY_SKIP_HISTORY);
+        if (rawHistory != null && !rawHistory.isEmpty()) {
+            for (String line : rawHistory.split("\n")) {
+                String safe = sanitizeSingleLine(line, 140);
+                if (!safe.isEmpty()) {
+                    history.add(safe);
+                }
+            }
+        }
+
+        Map<String, Integer> hits = new LinkedHashMap<>();
+        String rawHits = map.get(KEY_HIT_COUNTS);
+        if (rawHits != null && !rawHits.isEmpty()) {
+            for (String line : rawHits.split("\n")) {
+                int tab = line.lastIndexOf('\t');
+                if (tab <= 0 || tab >= line.length() - 1) {
+                    continue;
+                }
+                String k = line.substring(0, tab);
+                try {
+                    int v = Integer.parseInt(line.substring(tab + 1).trim());
+                    if (v > 0) {
+                        hits.put(k, v);
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+
+        return new AntiMacanConfig(
+                en,
+                parsed,
+                count,
+                auto,
+                map.get(KEY_LAST_SKIPPED),
+                ThemeMode.parse(map.get(KEY_THEME_MODE)),
+                tempUntil,
+                map.get(KEY_ALLOW_ONE_SIG),
+                parseBool(map.get(KEY_RELAY_CLICK), false),
+                parseBool(map.get(KEY_BLOCK_SPED_UP), false),
+                parseBool(map.get(KEY_BLOCK_SLOWED), false),
+                parseBool(map.get(KEY_BLOCK_REMIX), false),
+                parseBool(map.get(KEY_BLOCK_LIVE), false),
+                history,
+                hits);
     }
 }

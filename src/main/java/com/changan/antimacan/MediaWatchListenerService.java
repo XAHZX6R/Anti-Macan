@@ -19,8 +19,12 @@ import com.changan.antimacan.core.AntiMacanConfig;
 import com.changan.antimacan.core.ArtistBlockMatcher;
 import com.changan.antimacan.core.MediaSourceFormatter;
 import com.changan.antimacan.core.TrackSkipGuard;
+import com.changan.antimacan.core.TrackVersionFilter;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -43,6 +47,20 @@ public final class MediaWatchListenerService extends NotificationListenerService
                 boolean serviceConnected) {
             onStateUpdated(trackTitle, lastSkipText, skippedCount, accessGranted);
         }
+
+        default void onLiveTrackUpdated(
+                String sourceBadge,
+                String trackTitle,
+                String rawArtist,
+                String rawTitle,
+                boolean isPlaying,
+                String lastSkipText,
+                int skippedCount,
+                boolean accessGranted,
+                boolean serviceConnected) {
+            onRichStateUpdated(sourceBadge, trackTitle, isPlaying, lastSkipText,
+                    skippedCount, accessGranted, serviceConnected);
+        }
     }
 
     private static volatile MediaWatchListenerService activeInstance = null;
@@ -51,6 +69,8 @@ public final class MediaWatchListenerService extends NotificationListenerService
     private static volatile String lastNowPlaying = "Эфир тихий — включите музыку";
     private static volatile String lastSourceBadge = "ЭФИР";
     private static volatile String lastTrackLine = "Эфир тихий — включите музыку в плеере или по Bluetooth";
+    private static volatile String lastRawArtist = "";
+    private static volatile String lastRawTitle = "";
     private static volatile boolean lastIsPlaying = false;
 
     public static boolean isConnectedLive() {
@@ -105,9 +125,11 @@ public final class MediaWatchListenerService extends NotificationListenerService
         if (l != null && ctx != null) {
             AntiMacanConfig cfg = PrefsRepo.load(ctx);
             boolean granted = isNotificationAccessGranted(ctx);
-            l.onRichStateUpdated(
+            l.onLiveTrackUpdated(
                     lastSourceBadge,
                     lastTrackLine,
+                    lastRawArtist,
+                    lastRawTitle,
                     lastIsPlaying,
                     cfg.getLastSkippedInfo(),
                     cfg.getSkippedCount(),
@@ -199,6 +221,8 @@ public final class MediaWatchListenerService extends NotificationListenerService
         if (controllers == null || controllers.isEmpty()) {
             lastSourceBadge = "ЭФИР";
             lastTrackLine = "Эфир тихий — включите музыку в плеере или по Bluetooth";
+            lastRawArtist = "";
+            lastRawTitle = "";
             lastIsPlaying = false;
             lastNowPlaying = lastTrackLine;
             notifyUi(this);
@@ -277,23 +301,64 @@ public final class MediaWatchListenerService extends NotificationListenerService
         }
 
         AntiMacanConfig cfg = PrefsRepo.load(this);
-        String matched = ArtistBlockMatcher.findMatchedArtist(
+        long nowWall = System.currentTimeMillis();
+
+        // Автосброс истёкшей временной паузы
+        if (cfg.getTempPauseUntilMs() > 0L && !cfg.isTempTimedPauseActive(nowWall)) {
+            cfg = cfg.withClearedTempPause();
+            PrefsRepo.save(this, cfg);
+        }
+
+        String matchedArtist = ArtistBlockMatcher.findMatchedArtist(
                 cfg.getBlockedArtists(), artist, albumArtist, subtitle, title);
+        String matchedVersion = matchedArtist == null
+                ? TrackVersionFilter.findMatchedVersionLabel(
+                        cfg.isBlockSpedUp(), cfg.isBlockSlowed(), cfg.isBlockRemix(), cfg.isBlockLive(),
+                        title, subtitle)
+                : null;
+        String matched = matchedArtist != null ? matchedArtist : matchedVersion;
 
         String sig = mc.getPackageName() + "|"
                 + ArtistBlockMatcher.normalizeLower(artist) + "|"
                 + ArtistBlockMatcher.normalizeLower(title);
 
+        boolean tempTimedPaused = cfg.isTempTimedPauseActive(nowWall);
+        boolean allowThisTrack = false;
+        String allowOne = cfg.getAllowOneTrackSig();
+        if (!allowOne.isEmpty() && cfg.isEnabled()) {
+            if (AntiMacanConfig.ALLOW_ONE_WILDCARD.equals(allowOne)) {
+                if (matched != null && playing) {
+                    cfg = cfg.withAllowOneTrack(sig);
+                    PrefsRepo.save(this, cfg);
+                }
+                allowThisTrack = true;
+            } else if (allowOne.equals(sig)) {
+                allowThisTrack = true;
+            } else if (!sig.isEmpty() && playing) {
+                // Трек сменился — автоматически возвращаем защиту в строй.
+                cfg = cfg.withClearedTempPause();
+                PrefsRepo.save(this, cfg);
+            }
+        }
+
+        boolean effectiveEnabled = cfg.isEnabled() && !tempTimedPaused && !allowThisTrack;
+
         TrackSkipGuard.Decision decision = skipGuard.evaluate(
-                cfg.isEnabled(), playing, sig, matched, SystemClock.elapsedRealtime());
+                effectiveEnabled, playing, sig, matched, SystemClock.elapsedRealtime());
 
         if (decision == TrackSkipGuard.Decision.SKIP_NEXT) {
             String shownTrack = (artist.isEmpty() ? matched : artist)
                     + (title.isEmpty() ? "" : (" — " + title));
+            String srcName = friendlySource(mc.getPackageName());
             Log.i(TAG, "БЛОК (" + matched + ") в " + mc.getPackageName() + " -> SKIP NEXT: " + shownTrack);
             performSkipToNext(mc, ps);
-            String info = "Пропущен: " + shownTrack + " (" + friendlySource(mc.getPackageName()) + ")";
-            AntiMacanConfig updated = cfg.recordSkippedTrack(info);
+            if (cfg.isRelayClickEnabled()) {
+                RelayClickSynthesizer.playClick();
+            }
+            String timeHm = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(nowWall));
+            String info = "Пропущен: " + shownTrack + " (" + srcName + ")";
+            String historyLine = timeHm + " · " + shownTrack + " [" + srcName + "]";
+            AntiMacanConfig updated = cfg.recordSkippedEvent(info, matched, historyLine);
             PrefsRepo.save(this, updated);
         } else if (decision == TrackSkipGuard.Decision.PAUSE_STUCK_REPEAT) {
             Log.i(TAG, "Трек зациклен на Repeat-1 -> PAUSE");
@@ -348,6 +413,8 @@ public final class MediaWatchListenerService extends NotificationListenerService
         lastSourceBadge = MediaSourceFormatter.badgeLabel(mc.getPackageName());
         lastIsPlaying = playing;
         if (meta == null) {
+            lastRawArtist = "";
+            lastRawTitle = "";
             lastTrackLine = (playing ? "Воспроизведение в " : "На паузе · ") + src;
             lastNowPlaying = lastTrackLine;
             return;
@@ -355,6 +422,8 @@ public final class MediaWatchListenerService extends NotificationListenerService
         String artist = strMeta(meta, MediaMetadata.METADATA_KEY_ARTIST);
         String title = strMeta(meta, MediaMetadata.METADATA_KEY_TITLE);
         if (title.isEmpty()) title = strMeta(meta, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
+        lastRawArtist = artist;
+        lastRawTitle = title;
         if (artist.isEmpty() && title.isEmpty()) {
             lastTrackLine = (playing ? "Воспроизведение в " : "На паузе · ") + src;
             lastNowPlaying = lastTrackLine;

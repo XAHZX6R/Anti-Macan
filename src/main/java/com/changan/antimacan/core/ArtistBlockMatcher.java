@@ -157,4 +157,51 @@ public final class ArtistBlockMatcher {
             from = idx + 1;
         }
     }
+
+    /**
+     * Извлекает отдельных исполнителей из полей artist / title текущего трека для кнопки «+ В блок» в 1 тап.
+     */
+    public static List<String> extractIndividualArtists(String artistField, String titleField) {
+        String source = sanitizeEntry(artistField);
+        String lowerSource = normalizeLower(source);
+        if (source.isEmpty()
+                || "неизв. исполнитель".equals(lowerSource)
+                || "unknown".equals(lowerSource)
+                || "<unknown>".equals(lowerSource)
+                || "unknown artist".equals(lowerSource)) {
+            String title = sanitizeEntry(titleField);
+            int dash = title.indexOf(" — ");
+            if (dash < 0) {
+                dash = title.indexOf(" - ");
+            }
+            source = dash > 0 ? title.substring(0, dash).trim() : "";
+        }
+        if (source.isEmpty()) {
+            return Collections.emptyList();
+        }
+        String unified = source.replaceAll("(?i)\\s+(?:feat\\.?|ft\\.?|featuring|with)\\s+", ",");
+        String[] parts = unified.split("[,;&/()]+");
+        List<String> result = new ArrayList<>();
+        for (String rawPart : parts) {
+            String clean = sanitizeEntry(rawPart);
+            if (clean.length() < 2) {
+                continue;
+            }
+            String norm = normalizeLower(clean);
+            if ("feat".equals(norm) || "ft".equals(norm) || "prod".equals(norm) || "various artists".equals(norm)) {
+                continue;
+            }
+            boolean exists = false;
+            for (String existing : result) {
+                if (normalizeLower(existing).equals(norm)) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                result.add(clean);
+            }
+        }
+        return result;
+    }
 }

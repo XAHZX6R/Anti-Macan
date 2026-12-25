@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingLeft="14dp"
+    android:paddingTop="8dp"
+    android:paddingRight="10dp"
+    android:paddingBottom="8dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:text="АНТИ-МАКАН"
+            android:textColor="#F2F0EB"
+            android:textSize="13sp"
+            android:textStyle="bold"/>
+
+        <TextView
+            android:id="@+id/widget_sub"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:singleLine="true"
+            android:fontFamily="monospace"
+            android:text="НА ДЕЖУРСТВЕ · 000"
+            android:textColor="#9C9993"
+            android:textSize="10.5sp"/>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_toggle_btn"
+        android:layout_width="56dp"
+        android:layout_height="34dp"
+        android:layout_marginLeft="8dp"
+        android:background="@drawable/widget_btn_on"
+        android:gravity="center"
+        android:text="ВКЛ"
+        android:textColor="#111214"
+        android:textSize="12sp"
+        android:textStyle="bold"/>
+</LinearLayout>

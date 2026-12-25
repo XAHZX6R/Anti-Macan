@@ -27,6 +27,9 @@ public final class AntiMacanCoreTest {
         testUiLayoutAdvisorHeadUnitAndSmartphoneModes();
         testThemeModePersistenceAndUndoInsert();
         testUiThemeTokensContrastAndCockpitDefaults();
+        testTrackVersionFilterAndArtistExtraction();
+        testBlocklistCodecRoundtripAndFailClosed();
+        testTempPauseHistoryTopHitsAndMigration();
         System.out.println("ALL ANTI-MACAN TESTS PASSED: " + passed + " checks OK");
     }
 
@@ -339,6 +342,88 @@ public final class AntiMacanCoreTest {
         assertTrue(UiThemeTokens.contrastRatio(light.rockerTextOn, light.rockerFaceOn) >= 4.5, "Light rocker ON contrast");
         assertTrue(UiThemeTokens.contrastRatio(light.rockerTextOff, light.rockerFaceOff) >= 4.5, "Light rocker OFF contrast");
         assertTrue(UiThemeTokens.contrastRatio(light.onSignalText, light.signalActive) >= 3.5, "Light accent button contrast");
+    }
+
+    private static void testTrackVersionFilterAndArtistExtraction() {
+        assertEquals("Sped Up", TrackVersionFilter.findMatchedVersionLabel(true, false, false, false, "Song (Sped Up)", ""), "Sped Up");
+        assertEquals("Sped Up", TrackVersionFilter.findMatchedVersionLabel(true, false, false, false, "Nightcore Mix", ""), "Nightcore");
+        assertTrue(TrackVersionFilter.findMatchedVersionLabel(true, false, false, false, "Speedway", "") == null, "Speedway не ложный");
+        assertEquals("Slowed", TrackVersionFilter.findMatchedVersionLabel(false, true, false, false, "Track (slowed + reverb)", ""), "Slowed");
+        assertEquals("Remix", TrackVersionFilter.findMatchedVersionLabel(false, false, true, false, "Track [Phonk Remix]", ""), "Remix");
+        assertEquals("Remix", TrackVersionFilter.findMatchedVersionLabel(false, false, true, false, "Трек (ремикс)", ""), "Ремикс");
+        assertEquals("Live", TrackVersionFilter.findMatchedVersionLabel(false, false, false, true, "Track (Live)", ""), "Live в скобках");
+        assertEquals("Live", TrackVersionFilter.findMatchedVersionLabel(false, false, false, true, "Track - Live at Arena", ""), "Live after dash");
+        assertTrue(TrackVersionFilter.findMatchedVersionLabel(false, false, false, true, "Live Forever", "") == null, "Live Forever не ложный");
+        assertTrue(TrackVersionFilter.findMatchedVersionLabel(false, false, false, true, "Alive", "") == null, "Alive не ложный");
+        assertTrue(TrackVersionFilter.findMatchedVersionLabel(false, false, false, false, "Song (Sped Up Remix Live)", "") == null, "Флаги выкл");
+
+        List<String> solo = ArtistBlockMatcher.extractIndividualArtists("FAKE_Solo", "Track");
+        assertEquals(Collections.singletonList("FAKE_Solo"), solo, "Соло исполнитель");
+        List<String> feat = ArtistBlockMatcher.extractIndividualArtists("FAKE_One, FAKE_Two feat. FAKE_Three & FAKE_Four", "Track");
+        assertEquals(Arrays.asList("FAKE_One", "FAKE_Two", "FAKE_Three", "FAKE_Four"), feat, "Фит-артисты");
+        List<String> fromTitle = ArtistBlockMatcher.extractIndividualArtists("Неизв. исполнитель", "FAKE_TitleArtist — My Song");
+        assertEquals(Collections.singletonList("FAKE_TitleArtist"), fromTitle, "Извлечение из заголовка");
+    }
+
+    private static void testBlocklistCodecRoundtripAndFailClosed() {
+        AntiMacanConfig big = AntiMacanConfig.defaults();
+        for (int i = 2; i <= 100; i++) {
+            big = big.addArtist("FAKE_Pack_" + i);
+        }
+        String code = BlocklistCodec.encode(big.getBlockedArtists());
+        assertTrue(code.startsWith(BlocklistCodec.PREFIX), "Префикс кода");
+        List<String> decoded = BlocklistCodec.decode("Мой список: " + code + " бери!");
+        assertEquals(100, decoded.size(), "100 артистов из кода внутри текста");
+        assertEquals("MACAN", decoded.get(0), "Первый артист сохранён");
+        assertEquals("FAKE_Pack_100", decoded.get(99), "Сотый артист сохранён");
+
+        List<String> plain = BlocklistCodec.decode("FAKE_A, FAKE_B\nfake_a; FAKE_C");
+        assertEquals(Arrays.asList("FAKE_A", "FAKE_B", "FAKE_C"), plain, "Обычный текст с дедупликацией");
+        assertEquals(0, BlocklistCodec.decode("ANTIMACAN1:%%%INVALID%%%").size(), "Битый код отклоняется fail-closed");
+        assertEquals(0, BlocklistCodec.decode("   ").size(), "Пустая строка -> пустой список");
+    }
+
+    private static void testTempPauseHistoryTopHitsAndMigration() {
+        long now = 1_700_000_000_000L;
+        AntiMacanConfig paused = AntiMacanConfig.defaults().withTempPauseMinutes(15, now);
+        assertEquals(true, paused.isTempTimedPauseActive(now + 1000L), "Таймер 15 мин активен");
+        assertEquals(900, paused.remainingTempPauseSeconds(now), "900 секунд осталось");
+        assertEquals(false, paused.isTempTimedPauseActive(now + 15 * 60_000L), "Таймер истёк");
+        assertEquals(false, paused.isTempTimedPauseActive(now - 30L * 3600_000L), "Защита от скачка часов >24 ч");
+
+        AntiMacanConfig oneTrack = AntiMacanConfig.defaults().withAllowOneTrack("pkg|macan|song");
+        assertEquals(true, oneTrack.isAllowOneTrackActive(), "Режим 1 трека активен");
+        assertEquals(false, oneTrack.withClearedTempPause().isAllowOneTrackActive(), "Сброс 1 трека");
+
+        AntiMacanConfig hist = AntiMacanConfig.defaults()
+                .withRelayClickEnabled(true)
+                .withVersionFilters(true, true, false, true);
+        for (int i = 1; i <= 25; i++) {
+            String key = (i % 3 == 0) ? "Sped Up" : "MACAN";
+            hist = hist.recordSkippedEvent("skip " + i, key, "12:0" + (i % 10) + " · FAKE_" + i);
+        }
+        assertEquals(25, hist.getSkippedCount(), "Счётчик 25");
+        assertEquals(AntiMacanConfig.MAX_HISTORY_ITEMS, hist.getSkipHistory().size(), "Журнал ограничен 20");
+        assertEquals("12:05 · FAKE_25", hist.getSkipHistory().get(0), "Последнее событие сверху");
+        List<Map.Entry<String, Integer>> top = hist.topHits(2);
+        assertEquals("MACAN", top.get(0).getKey(), "Топ 1 — MACAN");
+        assertEquals(17, (int) top.get(0).getValue(), "17 срабатываний MACAN");
+        assertEquals("Sped Up", top.get(1).getKey(), "Топ 2 — Sped Up");
+
+        AntiMacanConfig reloaded = AntiMacanConfig.fromMap(hist.toMap());
+        assertEquals(true, reloaded.isRelayClickEnabled(), "Реле сохранено");
+        assertEquals(true, reloaded.isBlockSpedUp(), "SpedUp сохранён");
+        assertEquals(true, reloaded.isBlockSlowed(), "Slowed сохранён");
+        assertEquals(false, reloaded.isBlockRemix(), "Remix сохранён");
+        assertEquals(true, reloaded.isBlockLive(), "Live сохранён");
+        assertEquals(20, reloaded.getSkipHistory().size(), "История сохранена");
+        assertEquals(17, (int) reloaded.getHitCounts().get("MACAN"), "Хиты сохранены");
+
+        AntiMacanConfig cleared = reloaded.clearStatistics();
+        assertEquals(0, cleared.getSkippedCount(), "Статистика очищена");
+        assertEquals(0, cleared.getSkipHistory().size(), "История очищена");
+        assertEquals(0, cleared.getHitCounts().size(), "Топ очищен");
+        assertEquals(Collections.singletonList("MACAN"), cleared.getBlockedArtists(), "Блок-лист сохранён при очистке");
     }
 
     private static void assertTrue(boolean cond, String msg) {

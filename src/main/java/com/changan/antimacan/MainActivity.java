@@ -2,17 +2,16 @@ package com.changan.antimacan;
 
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -23,11 +22,9 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -38,22 +35,40 @@ import com.changan.antimacan.core.ArtistBlockMatcher;
 import com.changan.antimacan.core.UiLayoutAdvisor;
 import com.changan.antimacan.core.UiThemeTokens;
 import com.changan.antimacan.ui.FlowChipLayout;
+import com.changan.antimacan.ui.InstrumentViews;
 import com.changan.antimacan.ui.TactileRockerView;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * Интерфейс «Анти-Макан» v1.3.0 (стиль 1A — тактильный прибор Braun / Teenage Engineering).
- * - На экранах автомагнитол ГУ (1920x720 / 1280x720) и планшетах: две сбалансированные панели, ночная тема по умолчанию.
- * - На смартфонах в портрете: одна вертикальная колонка, авто-переключение День/Ночь по теме ОС.
- * - Чистая Java без внешних зависимостей, 0 сетевых разрешений, полная поддержка клавиатуры/DPAD и reduced motion.
+ * Чистый главный пульт «Анти-Макан» v1.4.0 (стиль 1A — Braun / Teenage Engineering).
+ * Всё конфигурационное (автозагрузка, плитка в шторку, виджет, фильтры версий, щелчок реле,
+ * экспорт/импорт списка, тема, журнал и карточка итогов) вынесено в SettingsActivity.
  */
 public final class MainActivity extends Activity implements MediaWatchListenerService.LiveUiListener {
+    private static final String ACTION_QS_TILE_PREFS = "android.service.quicksettings.action.QS_TILE_PREFERENCES";
     private static final String ADB_LISTENER_CMD =
             "adb shell cmd notification allow_listener com.changan.antimacan/com.changan.antimacan.MediaWatchListenerService";
     private static final long UNDO_TIMEOUT_MS = 5000L;
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable hideUndoRunnable = this::clearUndoBanner;
+    private final Runnable pauseTickerRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (config != null) {
+                long nowWall = System.currentTimeMillis();
+                if (config.getTempPauseUntilMs() > 0L && !config.isTempTimedPauseActive(nowWall)) {
+                    config = config.withClearedTempPause();
+                    PrefsRepo.save(MainActivity.this, config);
+                    MediaWatchListenerService.triggerImmediateCheck();
+                }
+                renderDynamicState(config.getLastSkippedInfo(), config.getSkippedCount());
+            }
+            uiHandler.postDelayed(this, 1000L);
+        }
+    };
 
     private AntiMacanConfig config;
     private UiThemeTokens tokens = UiThemeTokens.dark();
@@ -67,18 +82,24 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     private boolean lastServiceConnected = false;
     private String lastSourceBadge = "ЭФИР";
     private String lastTrackLine = "Эфир тихий — включите музыку в плеере или по Bluetooth";
+    private String lastRawArtist = "";
+    private String lastRawTitle = "";
     private boolean lastIsPlaying = false;
 
     private View serviceDotView;
     private TextView serviceStatusText;
-    private Button themeBtn;
 
     private LinearLayout accessCard;
     private LinearLayout adbHelpBox;
     private TactileRockerView rockerView;
+    private LinearLayout tempPauseBar;
+    private LinearLayout tempPauseChoicesRow;
+    private LinearLayout tempPauseActiveRow;
+    private TextView tempPauseActiveLabel;
 
     private TextView oledSourceBadge;
     private TextView oledTrackView;
+    private Button banCurrentBtn;
     private TextView oledOdometerView;
     private TextView oledLastSkipView;
 
@@ -92,7 +113,6 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     private Button expandListBtn;
     private FlowChipLayout chipContainer;
     private TextView emptyListHint;
-    private CheckBox autostartCheck;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -101,19 +121,34 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         PrefsRepo.save(this, config);
         lastDisplayedSkipped = config.getSkippedCount();
         AntiMacanBootService.syncAutostartState(this);
+        if (getIntent() != null && ACTION_QS_TILE_PREFS.equals(getIntent().getAction())) {
+            openSettings(false);
+        }
         rebuildUi(null);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null && ACTION_QS_TILE_PREFS.equals(intent.getAction())) {
+            openSettings(false);
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        config = PrefsRepo.load(this);
+        rebuildUi(currentInputDraft());
         MediaWatchListenerService.setUiListener(this, this);
         MediaWatchListenerService.triggerImmediateCheck();
-        renderDynamicState();
+        uiHandler.removeCallbacks(pauseTickerRunnable);
+        uiHandler.post(pauseTickerRunnable);
     }
 
     @Override
     protected void onPause() {
+        uiHandler.removeCallbacks(pauseTickerRunnable);
         MediaWatchListenerService.setUiListener(null, this);
         super.onPause();
     }
@@ -121,14 +156,14 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     @Override
     protected void onDestroy() {
         uiHandler.removeCallbacks(hideUndoRunnable);
+        uiHandler.removeCallbacks(pauseTickerRunnable);
         super.onDestroy();
     }
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        String draft = currentInputDraft();
-        rebuildUi(draft);
+        rebuildUi(currentInputDraft());
         MediaWatchListenerService.setUiListener(this, this);
     }
 
@@ -138,20 +173,17 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             final String lastSkipText,
             final int skippedCount,
             final boolean accessGranted) {
-        onRichStateUpdated(
-                lastSourceBadge,
-                nowPlayingText,
-                lastIsPlaying,
-                lastSkipText,
-                skippedCount,
-                accessGranted,
+        onLiveTrackUpdated(lastSourceBadge, nowPlayingText, lastRawArtist, lastRawTitle,
+                lastIsPlaying, lastSkipText, skippedCount, accessGranted,
                 MediaWatchListenerService.isConnectedLive());
     }
 
     @Override
-    public void onRichStateUpdated(
+    public void onLiveTrackUpdated(
             final String sourceBadge,
             final String trackTitle,
+            final String rawArtist,
+            final String rawTitle,
             final boolean isPlaying,
             final String lastSkipText,
             final int skippedCount,
@@ -163,6 +195,8 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             lastTrackLine = (trackTitle == null || trackTitle.trim().isEmpty())
                     ? "Эфир тихий — включите музыку в плеере или по Bluetooth"
                     : trackTitle.trim();
+            lastRawArtist = rawArtist == null ? "" : rawArtist;
+            lastRawTitle = rawTitle == null ? "" : rawTitle;
             lastIsPlaying = isPlaying;
             lastAccessGranted = accessGranted;
             lastServiceConnected = serviceConnected;
@@ -174,10 +208,28 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         });
     }
 
+    private void openSettings(boolean scrollToHistory) {
+        Intent i = new Intent(this, SettingsActivity.class);
+        if (scrollToHistory) {
+            i.putExtra(SettingsActivity.EXTRA_SCROLL_TO_HISTORY, true);
+        }
+        startActivity(i);
+    }
+
     private String currentInputDraft() {
         return artistInput != null && artistInput.getText() != null
                 ? artistInput.getText().toString()
                 : "";
+    }
+
+    private int dp(float v) {
+        return InstrumentViews.dp(this, v);
+    }
+
+    private static boolean isCarHeadUnitConfig(Configuration resCfg) {
+        boolean carUi = (resCfg.uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_CAR;
+        return UiLayoutAdvisor.isCarHeadUnit(
+                resCfg.smallestScreenWidthDp, resCfg.screenWidthDp, resCfg.screenHeightDp, carUi);
     }
 
     private void rebuildUi(String draft) {
@@ -187,7 +239,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         boolean useDark = UiLayoutAdvisor.resolveDarkTheme(config.getThemeMode(), systemNight, twoColumn);
         tokens = UiThemeTokens.resolve(useDark);
 
-        applySystemBarAppearance(tokens);
+        InstrumentViews.applySystemBarAppearance(this, tokens);
         setContentView(buildRootLayout(resCfg, twoColumn));
 
         if (draft != null && !draft.isEmpty() && artistInput != null) {
@@ -198,35 +250,6 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         lastServiceConnected = MediaWatchListenerService.isConnectedLive();
         renderConfigState();
         renderDynamicState(config.getLastSkippedInfo(), config.getSkippedCount());
-    }
-
-    @SuppressWarnings("deprecation")
-    private void applySystemBarAppearance(UiThemeTokens t) {
-        try {
-            Window w = getWindow();
-            if (w == null) {
-                return;
-            }
-            w.setStatusBarColor(t.chassisBg);
-            w.setNavigationBarColor(t.chassisBg);
-            View decor = w.getDecorView();
-            if (decor != null) {
-                int flags = decor.getSystemUiVisibility();
-                if (t.dark) {
-                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                    }
-                } else {
-                    flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                    }
-                }
-                decor.setSystemUiVisibility(flags);
-            }
-        } catch (Throwable ignored) {
-        }
     }
 
     private View buildRootLayout(Configuration resCfg, boolean twoColumn) {
@@ -249,15 +272,13 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
 
         boolean carHeadUnit = isCarHeadUnitConfig(resCfg);
         View controlPanel = buildControlPanel(resCfg, twoColumn, carHeadUnit);
-        View listPanel = buildBlocklistPanel(twoColumn, carHeadUnit);
+        View listPanel = buildBlocklistPanel(twoColumn);
 
         if (twoColumn) {
             LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.08f);
             leftLp.rightMargin = dp(14);
             body.addView(controlPanel, leftLp);
-
-            LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.92f);
-            body.addView(listPanel, rightLp);
+            body.addView(listPanel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.92f));
             root.addView(body, bodyLp);
             return root;
         }
@@ -266,7 +287,6 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         topCardLp.bottomMargin = dp(12);
         body.addView(controlPanel, topCardLp);
-
         body.addView(listPanel, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(body, bodyLp);
@@ -285,13 +305,8 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), dp(2), dp(4), dp(2));
 
-        // Малый аппаратный логотип + название
         View mark = new View(this);
-        GradientDrawable markBg = new GradientDrawable();
-        markBg.setShape(GradientDrawable.RECTANGLE);
-        markBg.setCornerRadius(dp(3));
-        markBg.setColor(tokens.signalActive);
-        mark.setBackground(markBg);
+        mark.setBackground(InstrumentViews.roundedBox(this, tokens.signalActive, 0, 3, 0));
         LinearLayout.LayoutParams markLp = new LinearLayout.LayoutParams(dp(10), dp(18));
         markLp.rightMargin = dp(10);
         bar.addView(mark, markLp);
@@ -304,15 +319,13 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         title.setLetterSpacing(0.02f);
         bar.addView(title);
 
-        View spacer = new View(this);
-        bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        // Индикатор работы слушателя
         LinearLayout statusPill = new LinearLayout(this);
         statusPill.setOrientation(LinearLayout.HORIZONTAL);
         statusPill.setGravity(Gravity.CENTER_VERTICAL);
         statusPill.setPadding(dp(10), dp(6), dp(10), dp(6));
-        statusPill.setBackground(roundedBox(tokens.panelBg, tokens.panelHighlight, 999, 1));
+        statusPill.setBackground(InstrumentViews.roundedBox(this, tokens.panelBg, tokens.panelHighlight, 999, 1));
 
         serviceDotView = new View(this);
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(8), dp(8));
@@ -321,7 +334,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
 
         serviceStatusText = new TextView(this);
         serviceStatusText.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        serviceStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        serviceStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         serviceStatusText.setLetterSpacing(0.05f);
         statusPill.addView(serviceStatusText);
 
@@ -330,41 +343,35 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         pillLp.rightMargin = dp(8);
         bar.addView(statusPill, pillLp);
 
-        themeBtn = makeOutlineButton(twoColumn ? ("Тема: " + config.getThemeMode().labelRu()) : config.getThemeMode().labelRu());
-        themeBtn.setContentDescription("Переключить тему, сейчас " + config.getThemeMode().labelRu());
-        themeBtn.setOnClickListener(v -> {
-            config = config.nextThemeMode();
-            PrefsRepo.save(this, config);
-            rebuildUi(currentInputDraft());
-        });
-        bar.addView(themeBtn, new LinearLayout.LayoutParams(
+        Button settingsBtn = InstrumentViews.makeOutlineButton(this, tokens, "Настройки");
+        settingsBtn.setContentDescription("Открыть настройки, шторку, виджет и журнал перехватов");
+        settingsBtn.setOnClickListener(v -> openSettings(false));
+        bar.addView(settingsBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
 
         return bar;
     }
 
-    private static boolean isCarHeadUnitConfig(Configuration resCfg) {
-        boolean carUi = (resCfg.uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_CAR;
-        return UiLayoutAdvisor.isCarHeadUnit(
-                resCfg.smallestScreenWidthDp, resCfg.screenWidthDp, resCfg.screenHeightDp, carUi);
-    }
-
     private View buildControlPanel(Configuration resCfg, boolean twoColumn, boolean carHeadUnit) {
-        LinearLayout panel = makePanel();
+        LinearLayout panel = InstrumentViews.makePanel(this, tokens);
 
-        // 1. Онбординг выдачи доступа в 1 шаг (+ fallback для скрытых настроек ГУ)
         accessCard = buildAccessCard(carHeadUnit);
         LinearLayout.LayoutParams accLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         accLp.bottomMargin = dp(12);
         panel.addView(accessCard, accLp);
 
-        // 2. Главная тактильная клавиша-рокер
         rockerView = new TactileRockerView(this);
         rockerView.setTheme(tokens);
         rockerView.setCompact(!twoColumn || resCfg.screenHeightDp < 440);
         rockerView.setOnClickListener(v -> {
-            config = config.withEnabled(!config.isEnabled());
+            long nowWall = System.currentTimeMillis();
+            boolean tempPaused = config.isTempTimedPauseActive(nowWall) || config.isAllowOneTrackActive();
+            if (tempPaused) {
+                config = config.withClearedTempPause();
+            } else {
+                config = config.withEnabled(!config.isEnabled());
+            }
             PrefsRepo.save(this, config);
             renderConfigState();
             renderDynamicState(config.getLastSkippedInfo(), config.getSkippedCount());
@@ -375,26 +382,120 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         if (twoColumn) {
             LinearLayout.LayoutParams rockerLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-            rockerLp.bottomMargin = dp(12);
+            rockerLp.bottomMargin = dp(10);
             panel.addView(rockerView, rockerLp);
         } else {
             LinearLayout.LayoutParams rockerLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(rockerHeightDp));
-            rockerLp.bottomMargin = dp(12);
+            rockerLp.bottomMargin = dp(10);
             panel.addView(rockerView, rockerLp);
         }
 
-        // 3. Контрастное тёмное OLED-табло эфира и одометр срабатываний
+        // Компактная полоска временной паузы «Для пассажира»
+        tempPauseBar = buildTempPauseBar();
+        LinearLayout.LayoutParams tpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tpLp.bottomMargin = dp(10);
+        panel.addView(tempPauseBar, tpLp);
+
         panel.addView(buildOledMonitor(twoColumn), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return panel;
+    }
+
+    private LinearLayout buildTempPauseBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.VERTICAL);
+
+        tempPauseChoicesRow = new LinearLayout(this);
+        tempPauseChoicesRow.setOrientation(LinearLayout.HORIZONTAL);
+        tempPauseChoicesRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView label = new TextView(this);
+        label.setText("Пауза:");
+        label.setTextColor(tokens.textSecondary);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        label.setSingleLine(true);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tempPauseChoicesRow.addView(label, lLp);
+
+        Button oneTrack = makeMiniAction("1 трек");
+        oneTrack.setOnClickListener(v -> {
+            config = config.withAllowOneTrack(AntiMacanConfig.ALLOW_ONE_WILDCARD);
+            PrefsRepo.save(this, config);
+            renderDynamicState(config.getLastSkippedInfo(), config.getSkippedCount());
+            MediaWatchListenerService.triggerImmediateCheck();
+        });
+        addWithRightGap(tempPauseChoicesRow, oneTrack, 6);
+
+        Button min15 = makeMiniAction("15 мин");
+        min15.setOnClickListener(v -> {
+            config = config.withTempPauseMinutes(15, System.currentTimeMillis());
+            PrefsRepo.save(this, config);
+            renderDynamicState(config.getLastSkippedInfo(), config.getSkippedCount());
+            MediaWatchListenerService.triggerImmediateCheck();
+        });
+        addWithRightGap(tempPauseChoicesRow, min15, 6);
+
+        Button min30 = makeMiniAction("30 мин");
+        min30.setOnClickListener(v -> {
+            config = config.withTempPauseMinutes(30, System.currentTimeMillis());
+            PrefsRepo.save(this, config);
+            renderDynamicState(config.getLastSkippedInfo(), config.getSkippedCount());
+            MediaWatchListenerService.triggerImmediateCheck();
+        });
+        tempPauseChoicesRow.addView(min30, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+
+        bar.addView(tempPauseChoicesRow);
+
+        tempPauseActiveRow = new LinearLayout(this);
+        tempPauseActiveRow.setOrientation(LinearLayout.HORIZONTAL);
+        tempPauseActiveRow.setGravity(Gravity.CENTER_VERTICAL);
+        tempPauseActiveRow.setPadding(dp(12), dp(6), dp(8), dp(6));
+        tempPauseActiveRow.setBackground(InstrumentViews.roundedBox(this, tokens.amberWarnBg, tokens.amberWarnBorder, 10, 1));
+        tempPauseActiveRow.setVisibility(View.GONE);
+
+        tempPauseActiveLabel = new TextView(this);
+        tempPauseActiveLabel.setTextColor(tokens.amberWarn);
+        tempPauseActiveLabel.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        tempPauseActiveLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tempPauseActiveRow.addView(tempPauseActiveLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button resumeBtn = InstrumentViews.makeOutlineButton(this, tokens, "Вернуть защиту");
+        resumeBtn.setOnClickListener(v -> {
+            config = config.withClearedTempPause();
+            PrefsRepo.save(this, config);
+            renderDynamicState(config.getLastSkippedInfo(), config.getSkippedCount());
+            MediaWatchListenerService.triggerImmediateCheck();
+        });
+        tempPauseActiveRow.addView(resumeBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+
+        bar.addView(tempPauseActiveRow);
+        return bar;
+    }
+
+    private Button makeMiniAction(String label) {
+        Button b = InstrumentViews.makeOutlineButton(this, tokens, label);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        b.setPadding(dp(10), 0, dp(10), 0);
+        return b;
+    }
+
+    private void addWithRightGap(LinearLayout parent, View child, int gapDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        lp.rightMargin = dp(gapDp);
+        parent.addView(child, lp);
     }
 
     private LinearLayout buildAccessCard(boolean carHeadUnit) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(14), dp(12), dp(14), dp(12));
-        card.setBackground(roundedBox(tokens.amberWarnBg, tokens.amberWarnBorder, 14, 1));
+        card.setBackground(InstrumentViews.roundedBox(this, tokens.amberWarnBg, tokens.amberWarnBorder, 14, 1));
         card.setVisibility(View.GONE);
 
         TextView head = new TextView(this);
@@ -415,14 +516,15 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         actionsRow.setOrientation(LinearLayout.HORIZONTAL);
         actionsRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        Button grantBtn = makeAccentButton("Разрешить доступ");
+        Button grantBtn = InstrumentViews.makeAccentButton(this, tokens, "Разрешить доступ");
         grantBtn.setOnClickListener(v -> openNotificationAccessSettings());
         LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
         gLp.rightMargin = dp(8);
         actionsRow.addView(grantBtn, gLp);
 
-        Button hiddenMenuBtn = makeOutlineButton(UiLayoutAdvisor.hiddenSettingsButtonLabel(carHeadUnit));
+        Button hiddenMenuBtn = InstrumentViews.makeOutlineButton(
+                this, tokens, UiLayoutAdvisor.hiddenSettingsButtonLabel(carHeadUnit));
         hiddenMenuBtn.setOnClickListener(v -> {
             adbFallbackExpanded = !adbFallbackExpanded;
             if (adbHelpBox != null) {
@@ -436,7 +538,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         adbHelpBox = new LinearLayout(this);
         adbHelpBox.setOrientation(LinearLayout.VERTICAL);
         adbHelpBox.setPadding(dp(10), dp(10), dp(10), dp(10));
-        adbHelpBox.setBackground(roundedBox(tokens.oledWellBg, tokens.oledWellBorder, 10, 1));
+        adbHelpBox.setBackground(InstrumentViews.roundedBox(this, tokens.oledWellBg, tokens.oledWellBorder, 10, 1));
         adbHelpBox.setVisibility(adbFallbackExpanded ? View.VISIBLE : View.GONE);
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -457,7 +559,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         cmdView.setPadding(0, dp(6), 0, dp(8));
         adbHelpBox.addView(cmdView);
 
-        Button copyBtn = makeOutlineButton("Скопировать команду ADB");
+        Button copyBtn = InstrumentViews.makeOutlineButton(this, tokens, "Скопировать команду ADB");
         copyBtn.setOnClickListener(v -> copyAdbCommand());
         adbHelpBox.addView(copyBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
@@ -470,9 +572,8 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         LinearLayout well = new LinearLayout(this);
         well.setOrientation(LinearLayout.VERTICAL);
         well.setPadding(dp(14), dp(12), dp(14), dp(12));
-        well.setBackground(roundedBox(tokens.oledWellBg, tokens.oledWellBorder, 14, 1));
+        well.setBackground(InstrumentViews.roundedBox(this, tokens.oledWellBg, tokens.oledWellBorder, 14, 1));
 
-        // Строка 1: бейдж плеера + текущий трек
         LinearLayout trackRow = new LinearLayout(this);
         trackRow.setOrientation(LinearLayout.HORIZONTAL);
         trackRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -484,9 +585,9 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         oledSourceBadge.setLetterSpacing(0.06f);
         oledSourceBadge.setSingleLine(true);
         oledSourceBadge.setEllipsize(TextUtils.TruncateAt.END);
-        oledSourceBadge.setMaxWidth(dp(128));
+        oledSourceBadge.setMaxWidth(dp(120));
         oledSourceBadge.setPadding(dp(8), dp(4), dp(8), dp(4));
-        oledSourceBadge.setBackground(roundedBox(0xFF23262C, 0xFF353942, 6, 1));
+        oledSourceBadge.setBackground(InstrumentViews.roundedBox(this, 0xFF23262C, 0xFF353942, 6, 1));
         LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         badgeLp.rightMargin = dp(10);
@@ -499,9 +600,19 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         oledTrackView.setEllipsize(TextUtils.TruncateAt.END);
         trackRow.addView(oledTrackView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        banCurrentBtn = InstrumentViews.makeAccentButton(this, tokens, "+ В блок");
+        banCurrentBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        banCurrentBtn.setPadding(dp(10), 0, dp(10), 0);
+        banCurrentBtn.setVisibility(View.GONE);
+        banCurrentBtn.setOnClickListener(v -> onBanCurrentArtistClicked());
+        LinearLayout.LayoutParams banLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
+        banLp.leftMargin = dp(8);
+        trackRow.addView(banCurrentBtn, banLp);
+
         well.addView(trackRow);
 
-        // Тонкий разделитель OLED-панели
         View divider = new View(this);
         divider.setBackgroundColor(0xFF22252B);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
@@ -510,37 +621,94 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         divLp.bottomMargin = dp(9);
         well.addView(divider, divLp);
 
-        // Строка 2: одометр отбитых треков + последний пропуск
         LinearLayout statsRow = new LinearLayout(this);
-        statsRow.setOrientation(twoColumn ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        statsRow.setGravity(twoColumn ? Gravity.CENTER_VERTICAL : Gravity.START);
+        statsRow.setOrientation(LinearLayout.HORIZONTAL);
+        statsRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout statsTextCol = new LinearLayout(this);
+        statsTextCol.setOrientation(twoColumn ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        statsTextCol.setGravity(twoColumn ? Gravity.CENTER_VERTICAL : Gravity.START);
 
         oledOdometerView = new TextView(this);
         oledOdometerView.setTextColor(0xFFFF7A4D);
         oledOdometerView.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
         oledOdometerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         oledOdometerView.setLetterSpacing(0.06f);
-        statsRow.addView(oledOdometerView);
+        statsTextCol.addView(oledOdometerView);
 
         oledLastSkipView = new TextView(this);
         oledLastSkipView.setTextColor(tokens.oledTextMuted);
         oledLastSkipView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         oledLastSkipView.setSingleLine(true);
         oledLastSkipView.setEllipsize(TextUtils.TruncateAt.END);
-        oledLastSkipView.setPadding(twoColumn ? dp(14) : 0, twoColumn ? 0 : dp(3), 0, 0);
-        statsRow.addView(oledLastSkipView, new LinearLayout.LayoutParams(
+        oledLastSkipView.setPadding(twoColumn ? dp(14) : 0, twoColumn ? 0 : dp(2), 0, 0);
+        statsTextCol.addView(oledLastSkipView, new LinearLayout.LayoutParams(
                 twoColumn ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 twoColumn ? 1f : 0f));
+
+        statsRow.addView(statsTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button logBtn = new Button(this);
+        logBtn.setText("Журнал");
+        logBtn.setAllCaps(false);
+        logBtn.setTextColor(tokens.oledTextPrimary);
+        logBtn.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        logBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        logBtn.setPadding(dp(10), 0, dp(10), 0);
+        logBtn.setStateListAnimator(null);
+        logBtn.setBackground(InstrumentViews.roundedBox(this, 0xFF23262C, 0xFF353942, 7, 1));
+        logBtn.setOnClickListener(v -> openSettings(true));
+        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
+        logLp.leftMargin = dp(8);
+        statsRow.addView(logBtn, logLp);
 
         well.addView(statsRow);
         return well;
     }
 
-    private View buildBlocklistPanel(boolean twoColumn, boolean carHeadUnit) {
-        LinearLayout panel = makePanel();
+    private List<String> unblockedCandidatesFromNowPlaying() {
+        List<String> extracted = ArtistBlockMatcher.extractIndividualArtists(lastRawArtist, lastRawTitle);
+        List<String> out = new ArrayList<>();
+        for (String name : extracted) {
+            if (ArtistBlockMatcher.findMatchedArtist(config.getBlockedArtists(), name, "", "", "") == null) {
+                out.add(name);
+            }
+        }
+        return out;
+    }
 
-        // Шапка блок-листа
+    private void onBanCurrentArtistClicked() {
+        List<String> candidates = unblockedCandidatesFromNowPlaying();
+        if (candidates.isEmpty()) {
+            Toast.makeText(this, "Нет нового исполнителя в текущем треке", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (candidates.size() == 1) {
+            addArtistAndSkipNow(candidates.get(0));
+            return;
+        }
+        String[] items = candidates.toArray(new String[0]);
+        new AlertDialog.Builder(this)
+                .setTitle("Кого добавить в блок-лист?")
+                .setItems(items, (dialog, which) -> addArtistAndSkipNow(items[which]))
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void addArtistAndSkipNow(String artistName) {
+        clearUndoBanner();
+        config = config.addArtist(artistName);
+        PrefsRepo.save(this, config);
+        renderConfigState();
+        MediaWatchListenerService.triggerImmediateCheck();
+        Toast.makeText(this, "В блоке: " + artistName, Toast.LENGTH_SHORT).show();
+    }
+
+    private View buildBlocklistPanel(boolean twoColumn) {
+        LinearLayout panel = InstrumentViews.makePanel(this, tokens);
+
         LinearLayout headerRow = new LinearLayout(this);
         headerRow.setOrientation(LinearLayout.HORIZONTAL);
         headerRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -560,7 +728,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         headerRow.addView(blocklistCountView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button resetBtn = makeOutlineButton("Сброс: MACAN");
+        Button resetBtn = InstrumentViews.makeOutlineButton(this, tokens, "Сброс: MACAN");
         resetBtn.setOnClickListener(v -> {
             editingIndex = -1;
             clearUndoBanner();
@@ -574,7 +742,6 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
         panel.addView(headerRow);
 
-        // Поле ввода + кнопка "+ Добавить"
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -592,7 +759,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         artistInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
         artistInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         artistInput.setPadding(dp(12), dp(10), dp(12), dp(10));
-        artistInput.setBackground(roundedBox(tokens.inputBg, tokens.inputBorder, 10, 1));
+        artistInput.setBackground(InstrumentViews.roundedBox(this, tokens.inputBg, tokens.inputBorder, 10, 1));
         artistInput.setOnEditorActionListener((v, actionId, event) -> {
             onSubmitArtistInput();
             return true;
@@ -602,18 +769,17 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         etLp.rightMargin = dp(8);
         inputRow.addView(artistInput, etLp);
 
-        addOrSaveBtn = makeAccentButton("+ Добавить");
+        addOrSaveBtn = InstrumentViews.makeAccentButton(this, tokens, "+ Добавить");
         addOrSaveBtn.setOnClickListener(v -> onSubmitArtistInput());
         inputRow.addView(addOrSaveBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(46)));
         panel.addView(inputRow);
 
-        // Временная плашка Undo при удалении чипа
         undoBar = new LinearLayout(this);
         undoBar.setOrientation(LinearLayout.HORIZONTAL);
         undoBar.setGravity(Gravity.CENTER_VERTICAL);
         undoBar.setPadding(dp(12), dp(8), dp(10), dp(8));
-        undoBar.setBackground(roundedBox(tokens.undoBarBg, tokens.signalActive, 10, 1));
+        undoBar.setBackground(InstrumentViews.roundedBox(this, tokens.undoBarBg, tokens.signalActive, 10, 1));
         undoBar.setVisibility(View.GONE);
         LinearLayout.LayoutParams undoLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -627,14 +793,13 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         undoBar.addView(undoMessageView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button undoBtn = makeOutlineButton("Вернуть");
+        Button undoBtn = InstrumentViews.makeOutlineButton(this, tokens, "Вернуть");
         undoBtn.setTextColor(tokens.undoBarAction);
         undoBtn.setOnClickListener(v -> restorePendingUndo());
         undoBar.addView(undoBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
         panel.addView(undoBar, undoLp);
 
-        // Подсказка прямо над списком исполнителей (без технических слов вроде «чип»)
         editHintView = new TextView(this);
         editHintView.setText("Нажмите на исполнителя, чтобы изменить  ·  × — удалить");
         editHintView.setTextColor(tokens.textSecondary);
@@ -642,7 +807,6 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         editHintView.setPadding(dp(2), dp(10), dp(2), dp(6));
         panel.addView(editHintView);
 
-        // Прокручиваемый список исполнителей
         chipContainer = new FlowChipLayout(this, dp(8), dp(8));
         emptyListHint = new TextView(this);
         emptyListHint.setText("Блок-лист пуст — фильтр пропускает всю музыку. Добавьте исполнителя выше или нажмите «Сброс: MACAN».");
@@ -651,7 +815,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         emptyListHint.setPadding(dp(2), dp(10), dp(2), dp(10));
         emptyListHint.setVisibility(View.GONE);
 
-        expandListBtn = makeOutlineButton("Показать все");
+        expandListBtn = InstrumentViews.makeOutlineButton(this, tokens, "Показать все");
         expandListBtn.setVisibility(View.GONE);
         expandListBtn.setOnClickListener(v -> {
             mobileListExpanded = !mobileListExpanded;
@@ -680,31 +844,6 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
-        // Тонкий разделитель и футер панели
-        View footerLine = new View(this);
-        footerLine.setBackgroundColor(tokens.panelHighlight);
-        LinearLayout.LayoutParams flLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        flLp.topMargin = dp(6);
-        flLp.bottomMargin = dp(10);
-        panel.addView(footerLine, flLp);
-
-        autostartCheck = new CheckBox(this);
-        autostartCheck.setText(UiLayoutAdvisor.autostartLabel(carHeadUnit));
-        autostartCheck.setTextColor(tokens.textPrimary);
-        autostartCheck.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        autostartCheck.setButtonTintList(ColorStateList.valueOf(tokens.signalActive));
-        autostartCheck.setChecked(config.isAutostartEnabled());
-        autostartCheck.setOnCheckedChangeListener((btn, checked) -> {
-            if (config.isAutostartEnabled() != checked) {
-                config = config.withAutostartEnabled(checked);
-                PrefsRepo.save(this, config);
-                AntiMacanBootService.syncAutostartState(this);
-            }
-        });
-        panel.addView(autostartCheck);
-
-        // Некликабельный промо-баннер возможностей фильтра
         LinearLayout promoBanner = buildCapabilitiesBanner();
         LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -720,7 +859,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         banner.setClickable(false);
         banner.setFocusable(false);
         banner.setPadding(dp(12), dp(10), dp(12), dp(10));
-        banner.setBackground(roundedBox(tokens.inputBg, tokens.panelHighlight, 12, 1));
+        banner.setBackground(InstrumentViews.roundedBox(this, tokens.inputBg, tokens.panelHighlight, 12, 1));
 
         FlowChipLayout badges = new FlowChipLayout(this, dp(6), dp(6));
         badges.setClickable(false);
@@ -748,7 +887,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         pill.setClickable(false);
         pill.setFocusable(false);
         pill.setPadding(dp(7), dp(3), dp(7), dp(3));
-        pill.setBackground(roundedBox(tokens.panelBg, tokens.panelHighlight, 6, 1));
+        pill.setBackground(InstrumentViews.roundedBox(this, tokens.panelBg, tokens.panelHighlight, 6, 1));
 
         if (withDot) {
             View dot = new View(this);
@@ -809,15 +948,6 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         if (addOrSaveBtn != null) {
             addOrSaveBtn.setText(editingIndex >= 0 ? "Сохранить" : "+ Добавить");
         }
-        if (autostartCheck != null) {
-            autostartCheck.setText(UiLayoutAdvisor.autostartLabel(isCarHeadUnitConfig(getResources().getConfiguration())));
-            if (autostartCheck.isChecked() != config.isAutostartEnabled()) {
-                autostartCheck.setChecked(config.isAutostartEnabled());
-            }
-        }
-        if (themeBtn != null) {
-            themeBtn.setText(twoColumn ? ("Тема: " + config.getThemeMode().labelRu()) : config.getThemeMode().labelRu());
-        }
 
         if (editHintView != null) {
             if (artists.isEmpty()) {
@@ -851,17 +981,17 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
                 if (shouldCollapse) {
                     int headCount = UiLayoutAdvisor.MOBILE_COLLAPSED_ARTIST_LIMIT - 1;
                     for (int i = 0; i < headCount; i++) {
-                        chipContainer.addView(buildArtistChip(i, artists.get(i), chipH));
+                        chipContainer.addView(buildArtistItem(i, artists.get(i), chipH));
                     }
                     int lastIdx = artists.size() - 1;
-                    chipContainer.addView(buildArtistChip(lastIdx, artists.get(lastIdx), chipH));
+                    chipContainer.addView(buildArtistItem(lastIdx, artists.get(lastIdx), chipH));
                     if (expandListBtn != null) {
                         expandListBtn.setText("Показать все (" + artists.size() + ")");
                         expandListBtn.setVisibility(View.VISIBLE);
                     }
                 } else {
                     for (int i = 0; i < artists.size(); i++) {
-                        chipContainer.addView(buildArtistChip(i, artists.get(i), chipH));
+                        chipContainer.addView(buildArtistItem(i, artists.get(i), chipH));
                     }
                     if (expandListBtn != null) {
                         if (!twoColumn && artists.size() > UiLayoutAdvisor.MOBILE_COLLAPSED_ARTIST_LIMIT) {
@@ -877,14 +1007,34 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         updateRockerText();
     }
 
-    private void renderDynamicState() {
-        renderDynamicState(config.getLastSkippedInfo(), config.getSkippedCount());
-    }
-
     private void renderDynamicState(String lastSkipInfo, int skippedCount) {
         if (accessCard != null) {
             accessCard.setVisibility(lastAccessGranted ? View.GONE : View.VISIBLE);
         }
+
+        long nowWall = System.currentTimeMillis();
+        boolean timedPause = config.isTempTimedPauseActive(nowWall);
+        boolean allowOne = config.isAllowOneTrackActive();
+        int remSec = config.remainingTempPauseSeconds(nowWall);
+        String remText = String.format(Locale.ROOT, "%d:%02d", remSec / 60, remSec % 60);
+
+        if (tempPauseBar != null) {
+            boolean showBar = config.isEnabled() && lastAccessGranted;
+            tempPauseBar.setVisibility(showBar ? View.VISIBLE : View.GONE);
+            if (showBar) {
+                if (timedPause || allowOne) {
+                    tempPauseChoicesRow.setVisibility(View.GONE);
+                    tempPauseActiveRow.setVisibility(View.VISIBLE);
+                    tempPauseActiveLabel.setText(allowOne
+                            ? "Пропускаем 1 трек для пассажира"
+                            : ("Временная пауза · осталось " + remText));
+                } else {
+                    tempPauseChoicesRow.setVisibility(View.VISIBLE);
+                    tempPauseActiveRow.setVisibility(View.GONE);
+                }
+            }
+        }
+
         if (serviceDotView != null && serviceStatusText != null) {
             boolean twoColumn = UiLayoutAdvisor.isTwoColumnDashboard(
                     getResources().getConfiguration().screenWidthDp,
@@ -899,6 +1049,14 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
                 dot.setColor(tokens.textSecondary);
                 serviceStatusText.setText(twoColumn ? "НА ПАУЗЕ" : "ПАУЗА");
                 serviceStatusText.setTextColor(tokens.textSecondary);
+            } else if (allowOne) {
+                dot.setColor(tokens.amberWarn);
+                serviceStatusText.setText(twoColumn ? "ПРОПУСК 1 ТРЕКА" : "1 ТРЕК");
+                serviceStatusText.setTextColor(tokens.amberWarn);
+            } else if (timedPause) {
+                dot.setColor(tokens.amberWarn);
+                serviceStatusText.setText("ПАУЗА " + remText);
+                serviceStatusText.setTextColor(tokens.amberWarn);
             } else if (lastServiceConnected) {
                 dot.setColor(tokens.signalActive);
                 serviceStatusText.setText(twoColumn ? "ЭФИР АКТИВЕН" : "АКТИВЕН");
@@ -910,12 +1068,17 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             }
             serviceDotView.setBackground(dot);
         }
+
         if (oledSourceBadge != null) {
             oledSourceBadge.setText(lastSourceBadge);
         }
         if (oledTrackView != null) {
             String prefix = lastIsPlaying ? "▶  " : "";
             oledTrackView.setText(prefix + lastTrackLine);
+        }
+        if (banCurrentBtn != null) {
+            boolean canBan = lastAccessGranted && !unblockedCandidatesFromNowPlaying().isEmpty();
+            banCurrentBtn.setVisibility(canBan ? View.VISIBLE : View.GONE);
         }
         if (oledOdometerView != null) {
             oledOdometerView.setText("ОТБИТО " + UiLayoutAdvisor.formatOdometer(skippedCount));
@@ -933,6 +1096,12 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             return;
         }
         boolean on = config.isEnabled();
+        long nowWall = System.currentTimeMillis();
+        boolean timedPause = config.isTempTimedPauseActive(nowWall);
+        boolean allowOne = config.isAllowOneTrackActive();
+        int remSec = config.remainingTempPauseSeconds(nowWall);
+        String remText = String.format(Locale.ROOT, "%d:%02d", remSec / 60, remSec % 60);
+
         List<String> artists = config.getBlockedArtists();
         String headline;
         String subtitle;
@@ -945,28 +1114,40 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             headline = "ЖДЁТ ДОСТУП";
             subtitle = "Выдайте разрешение в карточке сверху — 1 шаг";
             badge = "ДОСТУП";
-        } else if (artists.isEmpty()) {
+        } else if (allowOne) {
+            headline = "1 ТРЕК ДЛЯ ПАССАЖИРА";
+            subtitle = "После смены песни защита включится сама";
+            badge = "1 ТРЕК";
+        } else if (timedPause) {
+            headline = "ПАУЗА · " + remText;
+            subtitle = "Нажмите клавишу, чтобы вернуть защиту сейчас";
+            badge = "ТАЙМЕР";
+        } else if (artists.isEmpty()
+                && !config.isBlockSpedUp() && !config.isBlockSlowed()
+                && !config.isBlockRemix() && !config.isBlockLive()) {
             headline = "СПИСОК ПУСТ";
             subtitle = "Добавьте исполнителя справа или сбросьте к MACAN";
             badge = "ОЖИДАНИЕ";
         } else {
             headline = "ФИЛЬТР ВКЛЮЧЁН";
-            subtitle = UiLayoutAdvisor.formatActiveFilterSubtitle(artists);
+            subtitle = artists.isEmpty()
+                    ? "Активны фильтры версий треков"
+                    : UiLayoutAdvisor.formatActiveFilterSubtitle(artists);
             badge = "НА ДЕЖУРСТВЕ";
         }
-        rockerView.setState(on, lastAccessGranted, headline, subtitle, badge);
+        rockerView.setState(on, lastAccessGranted && !timedPause && !allowOne, headline, subtitle, badge);
     }
 
-    private View buildArtistChip(final int idx, final String name, int chipHeightDp) {
+    private View buildArtistItem(final int idx, final String name, int chipHeightDp) {
         boolean editing = (idx == editingIndex);
-        LinearLayout chip = new LinearLayout(this);
-        chip.setOrientation(LinearLayout.HORIZONTAL);
-        chip.setGravity(Gravity.CENTER_VERTICAL);
-        chip.setPadding(dp(14), 0, dp(6), 0);
-        chip.setMinimumHeight(dp(chipHeightDp));
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.HORIZONTAL);
+        item.setGravity(Gravity.CENTER_VERTICAL);
+        item.setPadding(dp(14), 0, dp(6), 0);
+        item.setMinimumHeight(dp(chipHeightDp));
         int bg = editing ? tokens.chipEditBg : tokens.chipBg;
         int stroke = editing ? tokens.chipEditBorder : tokens.chipBorder;
-        chip.setBackground(rippleBox(bg, stroke, 12, editing ? 2 : 1));
+        item.setBackground(InstrumentViews.rippleBox(this, tokens, bg, stroke, 12, editing ? 2 : 1));
 
         TextView label = new TextView(this);
         label.setText(name);
@@ -992,7 +1173,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             showKeyboard(artistInput);
             renderConfigState();
         });
-        chip.addView(label, new LinearLayout.LayoutParams(
+        item.addView(label, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView removeBtn = new TextView(this);
@@ -1001,10 +1182,10 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         removeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         removeBtn.setGravity(Gravity.CENTER);
         removeBtn.setContentDescription("Удалить " + name);
-        removeBtn.setBackground(rippleBox(Color.TRANSPARENT, Color.TRANSPARENT, 8, 0));
+        removeBtn.setBackground(InstrumentViews.rippleBox(this, tokens, Color.TRANSPARENT, Color.TRANSPARENT, 8, 0));
         removeBtn.setOnClickListener(v -> removeArtistWithUndo(idx, name));
-        chip.addView(removeBtn, new LinearLayout.LayoutParams(dp(34), dp(chipHeightDp - 8)));
-        return chip;
+        item.addView(removeBtn, new LinearLayout.LayoutParams(dp(34), dp(chipHeightDp - 8)));
+        return item;
     }
 
     private void removeArtistWithUndo(int idx, String name) {
@@ -1066,7 +1247,6 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     }
 
     private void openNotificationAccessSettings() {
-        // Сначала пробуем прямой экран нашего сервиса (Android 11+), затем общий список.
         if (Build.VERSION.SDK_INT >= 30) {
             try {
                 Intent detail = new Intent("android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS");
@@ -1085,7 +1265,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             if (adbHelpBox != null) {
                 adbHelpBox.setVisibility(View.VISIBLE);
             }
-            Toast.makeText(this, "На этой магнитоле меню скрыто — используйте команду ADB ниже", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Меню скрыто — используйте команду ADB ниже", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1100,56 +1280,6 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         } catch (Throwable ignored) {
         }
         Toast.makeText(this, "Выделите и скопируйте команду вручную", Toast.LENGTH_SHORT).show();
-    }
-
-    private LinearLayout makePanel() {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(16), dp(14), dp(16), dp(14));
-        panel.setBackground(roundedBox(tokens.panelBg, tokens.panelHighlight, 18, 1));
-        return panel;
-    }
-
-    private Button makeAccentButton(String label) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextColor(tokens.onSignalText);
-        b.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-        b.setPadding(dp(14), 0, dp(14), 0);
-        b.setStateListAnimator(null);
-        b.setBackground(rippleBox(tokens.signalActive, tokens.signalActive, 10, 0));
-        return b;
-    }
-
-    private Button makeOutlineButton(String label) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextColor(tokens.textPrimary);
-        b.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        b.setPadding(dp(12), 0, dp(12), 0);
-        b.setStateListAnimator(null);
-        b.setBackground(rippleBox(tokens.subtleBtnBg, tokens.subtleBtnBorder, 8, 1));
-        return b;
-    }
-
-    private GradientDrawable roundedBox(int fill, int stroke, float radiusDp, float strokeDp) {
-        GradientDrawable d = new GradientDrawable();
-        d.setCornerRadius(dpF(radiusDp));
-        d.setColor(fill);
-        if (strokeDp > 0) {
-            d.setStroke(Math.max(1, dp(strokeDp)), stroke);
-        }
-        return d;
-    }
-
-    private RippleDrawable rippleBox(int fill, int stroke, float radiusDp, float strokeDp) {
-        GradientDrawable content = roundedBox(fill, stroke, radiusDp, strokeDp);
-        int rippleColor = tokens.dark ? 0x29FFFFFF : 0x1F000000;
-        return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, roundedBox(Color.WHITE, 0, radiusDp, 0));
     }
 
     private void showKeyboard(View target) {
@@ -1171,13 +1301,5 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             }
         } catch (Throwable ignored) {
         }
-    }
-
-    private int dp(float v) {
-        return Math.round(dpF(v));
-    }
-
-    private float dpF(float v) {
-        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
     }
 }
