@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Анти-Макан — Установщик на любую магнитолу</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="chassis">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">АНТИ-МАКАН</span>
+        <span class="brand-tag">УСТАНОВЩИК ГУ</span>
+      </div>
+      <div class="status-pill" id="browser-status">
+        <span class="status-dot" id="browser-dot" aria-hidden="true"></span>
+        <span id="browser-status-text">ПРОВЕРКА БРАУЗЕРА</span>
+      </div>
+    </header>
+
+    <main class="shell">
+      <section class="panel intro-panel">
+        <h1>Установка фильтра в любую Android-магнитолу</h1>
+        <p class="lead">
+          Сам ставит APK (~50 КБ, 0 сетевых разрешений), выдаёт системный доступ к медиасессиям
+          (даже если меню скрыто производителем), добавляет в исключения энергосбережения и запускает фильтр.
+        </p>
+
+        <div class="mode-tabs" role="tablist" aria-label="Способ установки">
+          <button type="button" class="mode-tab is-active" role="tab" aria-selected="true" aria-controls="pane-usb" id="tab-usb" data-mode="usb">
+            Кабель USB / OTG
+          </button>
+          <button type="button" class="mode-tab" role="tab" aria-selected="false" aria-controls="pane-wifi" id="tab-wifi" data-mode="wifi">
+            По Wi-Fi без кабеля
+          </button>
+          <button type="button" class="mode-tab" role="tab" aria-selected="false" aria-controls="pane-flash" id="tab-flash" data-mode="flash">
+            С флешки / Браузер ГУ
+          </button>
+        </div>
+
+        <!-- USB / WebADB -->
+        <div class="mode-pane is-active" role="tabpanel" id="pane-usb" aria-labelledby="tab-usb">
+          <div class="apk-row">
+            <div class="apk-meta">
+              <span class="mono-label">ПАКЕТ APK</span>
+              <span id="apk-status-text">Ожидает подключения (будет загружен Anti-Macan.apk)</span>
+            </div>
+            <label class="btn btn-outline file-btn" for="apk-file-input">
+              Выбрать свой APK
+              <input type="file" id="apk-file-input" accept=".apk">
+            </label>
+          </div>
+
+          <button type="button" class="rocker-cta" id="install-usb-btn">
+            <span class="rocker-led" aria-hidden="true"></span>
+            <span class="rocker-text">
+              <strong id="install-btn-title">Подключить магнитолу и установить</strong>
+              <span id="install-btn-sub">Работает прямо в Chrome, Edge и Яндекс.Браузере (с ноутбука или телефона по OTG)</span>
+            </span>
+          </button>
+
+          <p class="notice" id="usb-fallback-note" hidden></p>
+
+          <ol class="steps-track" aria-label="Ход установки">
+            <li class="step-item" id="step-1">
+              <span class="step-dot" aria-hidden="true"></span>
+              <span>Связь с ГУ и авторизация ADB</span>
+            </li>
+            <li class="step-item" id="step-2">
+              <span class="step-dot" aria-hidden="true"></span>
+              <span>Передача пакета <span class="mono-inline" id="progress-pct">0%</span></span>
+            </li>
+            <li class="step-item" id="step-3">
+              <span class="step-dot" aria-hidden="true"></span>
+              <span>Установка и выдача прав чтения медиа</span>
+            </li>
+            <li class="step-item" id="step-4">
+              <span class="step-dot" aria-hidden="true"></span>
+              <span>Запуск «Анти-Макан» на экране</span>
+            </li>
+          </ol>
+
+          <div class="oled-log" id="install-log" role="log" aria-live="polite">
+            <div class="oled-line oled-muted">Готов к подключению. Выберите марку автомобиля справа для подготовки ГУ.</div>
+          </div>
+        </div>
+
+        <!-- Wi-Fi автосканер -->
+        <div class="mode-pane" role="tabpanel" id="pane-wifi" aria-labelledby="tab-wifi" hidden>
+          <p class="pane-desc">
+            Браузер не умеет открывать прямые Wi-Fi TCP-порты (:5555). Для установки без кабеля скачайте
+            лёгкий скрипт — он сам просканирует точку доступа, найдёт IP магнитолы и выполнит все команды.
+          </p>
+          <div class="action-grid">
+            <a class="btn btn-primary" href="../desktop/Install-Anti-Macan-Windows.bat" download>
+              Скачать для Windows (.bat)
+            </a>
+            <a class="btn btn-outline" href="../desktop/Install-Anti-Macan-macOS.command" download>
+              Скачать для macOS (.command)
+            </a>
+          </div>
+          <div class="cmd-box">
+            <div class="cmd-head">
+              <span class="mono-label">РУЧНЫЕ КОМАНДЫ (ЕСЛИ ADB УЖЕ УСТАНОВЛЕН)</span>
+              <button type="button" class="btn btn-mini" id="copy-cmd-btn">Скопировать</button>
+            </div>
+            <pre class="cmd-code" id="manual-adb-cmd">adb install -r Anti-Macan.apk
+adb shell cmd notification allow_listener com.changan.antimacan/com.changan.antimacan.MediaWatchListenerService
+adb shell dumpsys deviceidle whitelist +com.changan.antimacan
+adb shell am start -n com.changan.antimacan/.MainActivity</pre>
+            <p class="copy-hint" id="copy-feedback" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+
+        <!-- Флешка / браузер ГУ -->
+        <div class="mode-pane" role="tabpanel" id="pane-flash" aria-labelledby="tab-flash" hidden>
+          <p class="pane-desc">
+            Подходит для открытых Android-магнитол (Teyes, Topway, FYT, Mekede) и планшетов.
+            Компьютер и ADB не нужны: установите APK и один раз нажмите карточку выдачи доступа внутри приложения.
+          </p>
+          <div class="action-grid">
+            <a class="btn btn-primary" href="Anti-Macan.apk" download>
+              Скачать Anti-Macan.apk
+            </a>
+            <a class="btn btn-outline" href="https://github.com/XAHZX6R/Anti-Macan/releases/latest" target="_blank" rel="noopener noreferrer">
+              Все релизы на GitHub
+            </a>
+          </div>
+          <p class="privacy-note">
+            Приватность: установщик работает полностью локально в вашей вкладке. Никакие ключи, адреса устройств
+            или данные магнитолы никуда не отправляются и не сохраняются в браузере.
+          </p>
+        </div>
+      </section>
+
+      <aside class="panel guide-panel">
+        <div class="guide-header">
+          <h2>Подготовка вашей магнитолы</h2>
+          <span class="mono-label" id="guide-count">[6]</span>
+        </div>
+
+        <div class="brand-chips" id="brand-chips" role="tablist" aria-label="Марка автомобиля"></div>
+
+        <div class="guide-card" id="guide-card" role="tabpanel" aria-live="polite">
+          <div class="guide-title-row">
+            <h3 id="guide-brand">Changan</h3>
+            <span class="guide-badge" id="guide-rec">Wi-Fi или USB-OTG</span>
+          </div>
+          <p class="guide-models" id="guide-models"></p>
+          <ol class="guide-steps" id="guide-steps"></ol>
+          <p class="guide-note" id="guide-note"></p>
+        </div>
+
+        <footer class="guide-footer">
+          <span class="mono-label">БЕЗ ИНТЕРНЕТА</span>
+          <span>В APK физически отсутствует разрешение INTERNET · MIT License</span>
+        </footer>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
