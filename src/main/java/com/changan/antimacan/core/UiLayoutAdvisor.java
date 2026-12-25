@@ -62,10 +62,25 @@ public final class UiLayoutAdvisor {
         if (artists.size() == 2) {
             String second = artists.get(1) == null ? "" : artists.get(1).trim();
             if (first.length() + second.length() <= 22) {
-                return "В блоке: " + first + ", " + second + "  ·  0 мс скип";
+                return "В блоке: " + first + ", " + second + "  ·  автопропуск";
             }
         }
-        return "В блоке: " + truncateName(first, 18) + " и ещё " + (artists.size() - 1) + "  ·  0 мс скип";
+        return "В блоке: " + truncateName(first, 18) + " и ещё " + (artists.size() - 1) + "  ·  автопропуск";
+    }
+
+    public static String russianCountWord(int count, String one, String twoFour, String fivePlus) {
+        int n = Math.abs(count) % 100;
+        if (n >= 11 && n <= 19) {
+            return fivePlus;
+        }
+        int n1 = n % 10;
+        if (n1 == 1) {
+            return one;
+        }
+        if (n1 >= 2 && n1 <= 4) {
+            return twoFour;
+        }
+        return fivePlus;
     }
 
     private static String truncateName(String value, int maxLen) {

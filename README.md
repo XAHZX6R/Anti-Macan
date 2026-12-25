@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/XAHZX6R/Anti-Macan?style=flat-square&label=Release&color=FF5722)](https://github.com/XAHZX6R/Anti-Macan/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/XAHZX6R/Anti-Macan/ci.yml?branch=main&style=flat-square&label=Build%20%26%20Tests)](https://github.com/XAHZX6R/Anti-Macan/actions/workflows/ci.yml)
 [![Android](https://img.shields.io/badge/Android-8.0%E2%80%9315%20(API%2026%2B)-1A1C20?style=flat-square)](#установка-на-автомобиль-и-смартфон)
-[![APK](https://img.shields.io/badge/APK-~77%20KB-1A1C20?style=flat-square)](#сборка-из-исходников)
+[![APK](https://img.shields.io/badge/APK-~157%20KB-1A1C20?style=flat-square)](#сборка-из-исходников)
 [![Permissions](https://img.shields.io/badge/Network-0%20permissions-1A1C20?style=flat-square)](#приватность-и-безопасность)
 [![License: MIT](https://img.shields.io/badge/License-MIT-1A1C20?style=flat-square)](LICENSE)
 
@@ -18,7 +18,7 @@
 
 ---
 
-## Живые скриншоты (`v1.4.1`)
+## Живые скриншоты (`v1.4.2`)
 
 Настоящие снимки интерфейса из Android Emulator (`1920×720` ГУ и `1080×2340` смартфон) — без макетов и рендеров.
 
@@ -57,7 +57,7 @@
 - **Фильтры версий треков** — `Sped Up / Nightcore`, `Slowed + Reverb`, `Remix / Ремиксы`, `Live`.
 - **Обмен списками кодом `ANTIMACAN1:...` и карточка итогов PNG (`1080×1350`)** — отправка списка и красивой статистики в Stories/Telegram через системный `ACTION_SEND` без интернета.
 - **Тихий щелчок реле (`32 мс`)** — опциональное звуковое подтверждение срабатывания (по умолчанию выключено).
-- **Честные цифры**: чистая Java без внешних библиотек, **~77 КБ APK**, `0` рекламы, `0` сетевых разрешений (`INTERNET` отсутствует в манифесте).
+- **Честные цифры**: чистая Java без внешних библиотек, **~157 КБ APK**, `0` рекламы, `0` сетевых разрешений (`INTERNET` отсутствует в манифесте).
 
 ---
 

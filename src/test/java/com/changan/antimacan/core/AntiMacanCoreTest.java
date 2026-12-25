@@ -269,9 +269,9 @@ public final class AntiMacanCoreTest {
                 UiLayoutAdvisor.formatActiveFilterSubtitle(Collections.emptyList()), "0 артистов");
         assertEquals("В блоке: MACAN  ·  мгновенный пропуск",
                 UiLayoutAdvisor.formatActiveFilterSubtitle(Collections.singletonList("MACAN")), "1 артист");
-        assertEquals("В блоке: MACAN, Егор Крид  ·  0 мс скип",
+        assertEquals("В блоке: MACAN, Егор Крид  ·  автопропуск",
                 UiLayoutAdvisor.formatActiveFilterSubtitle(Arrays.asList("MACAN", "Егор Крид")), "2 коротких артиста");
-        assertEquals("В блоке: Очень длинное имя… и ещё 1  ·  0 мс скип",
+        assertEquals("В блоке: Очень длинное имя… и ещё 1  ·  автопропуск",
                 UiLayoutAdvisor.formatActiveFilterSubtitle(Arrays.asList("Очень длинное имя исполнителя", "Второй исполнитель")),
                 "2 длинных артиста не ломают счётчик");
 
@@ -281,7 +281,7 @@ public final class AntiMacanCoreTest {
             big = big.addArtist(String.format(java.util.Locale.ROOT, "FAKE_Artist_%03d", i));
         }
         assertEquals(100, big.getBlockedArtists().size(), "100 уникальных исполнителей в блок-листе");
-        assertEquals("В блоке: MACAN и ещё 99  ·  0 мс скип",
+        assertEquals("В блоке: MACAN и ещё 99  ·  автопропуск",
                 UiLayoutAdvisor.formatActiveFilterSubtitle(big.getBlockedArtists()), "Подпись на кнопке для 100 артистов");
         assertEquals("FAKE_Artist_100",
                 ArtistBlockMatcher.findMatchedArtist(big.getBlockedArtists(), "fake_artist_100", "", "", "Test"),
@@ -289,6 +289,26 @@ public final class AntiMacanCoreTest {
         assertEquals(100, AntiMacanConfig.fromMap(big.toMap()).getBlockedArtists().size(),
                 "Сериализация/восстановление 100 исполнителей");
         assertEquals(12, UiLayoutAdvisor.MOBILE_COLLAPSED_ARTIST_LIMIT, "Лимит свёрнутого списка на смартфоне");
+
+        // Регрессия: подзаголовки главной клавиши не содержат штампов "0 мс" и "интернет"
+        List<String> subtitles = Arrays.asList(
+                UiLayoutAdvisor.formatActiveFilterSubtitle(Collections.emptyList()),
+                UiLayoutAdvisor.formatActiveFilterSubtitle(Collections.singletonList("MACAN")),
+                UiLayoutAdvisor.formatActiveFilterSubtitle(Arrays.asList("MACAN", "Егор Крид")),
+                UiLayoutAdvisor.formatActiveFilterSubtitle(big.getBlockedArtists()));
+        for (String sub : subtitles) {
+            String low = sub.toLowerCase(java.util.Locale.ROOT);
+            assertEquals(false, low.contains("0 мс"), "Нет '0 мс' в подзаголовке: " + sub);
+            assertEquals(false, low.contains("интернет"), "Нет 'интернет' в подзаголовке: " + sub);
+        }
+
+        // Русское склонение числительных для карточки итогов и текста шеринга
+        int[] nums = {0, 1, 2, 4, 5, 11, 12, 14, 21, 22, 25, 101, 112};
+        String[] expected = {"раз", "раз", "раза", "раза", "раз", "раз", "раз", "раз", "раз", "раза", "раз", "раз", "раз"};
+        for (int i = 0; i < nums.length; i++) {
+            assertEquals(expected[i], UiLayoutAdvisor.russianCountWord(nums[i], "раз", "раза", "раз"),
+                    "Склонение для " + nums[i]);
+        }
     }
 
     private static void testThemeModePersistenceAndUndoInsert() {

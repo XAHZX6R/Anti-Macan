@@ -40,7 +40,7 @@ import java.util.Map;
  * Раздел «Настройки и журнал»: сюда вынесено всё, что не нужно на главном экране водителя:
  * - автозагрузка, добавление плитки в шторку и виджета 2x1 на рабочий стол, звук реле, тема;
  * - фильтры навязчивых версий (Sped Up / Slowed / Remix / Live);
- * - экспорт и импорт блок-листа кодом через буфер обмена без интернета;
+ * - экспорт и импорт блок-листа компактным кодом через буфер обмена;
  * - журнал последних 20 перехватов, топ срабатываний и шеринг карточки итогов PNG.
  */
 public final class SettingsActivity extends Activity {
@@ -295,7 +295,7 @@ public final class SettingsActivity extends Activity {
 
     private View buildExchangePanel() {
         LinearLayout panel = InstrumentViews.makePanel(this, tokens);
-        panel.addView(makeSectionTitle("Обмен блок-листом (без интернета)"));
+        panel.addView(makeSectionTitle("Обмен блок-листом"));
 
         TextView sub = new TextView(this);
         sub.setText("Экспортируйте свой список из " + config.getBlockedArtists().size()
