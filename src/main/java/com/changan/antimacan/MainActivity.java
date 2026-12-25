@@ -243,8 +243,9 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
                 ViewGroup.LayoutParams.MATCH_PARENT, twoColumn ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT, twoColumn ? 1f : 0f);
         bodyLp.topMargin = dp(twoColumn ? 12 : 10);
 
-        View controlPanel = buildControlPanel(resCfg, twoColumn);
-        View listPanel = buildBlocklistPanel(twoColumn);
+        boolean carHeadUnit = isCarHeadUnitConfig(resCfg);
+        View controlPanel = buildControlPanel(resCfg, twoColumn, carHeadUnit);
+        View listPanel = buildBlocklistPanel(twoColumn, carHeadUnit);
 
         if (twoColumn) {
             LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.08f);
@@ -338,11 +339,17 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         return bar;
     }
 
-    private View buildControlPanel(Configuration resCfg, boolean twoColumn) {
+    private static boolean isCarHeadUnitConfig(Configuration resCfg) {
+        boolean carUi = (resCfg.uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_CAR;
+        return UiLayoutAdvisor.isCarHeadUnit(
+                resCfg.smallestScreenWidthDp, resCfg.screenWidthDp, resCfg.screenHeightDp, carUi);
+    }
+
+    private View buildControlPanel(Configuration resCfg, boolean twoColumn, boolean carHeadUnit) {
         LinearLayout panel = makePanel();
 
         // 1. Онбординг выдачи доступа в 1 шаг (+ fallback для скрытых настроек ГУ)
-        accessCard = buildAccessCard();
+        accessCard = buildAccessCard(carHeadUnit);
         LinearLayout.LayoutParams accLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         accLp.bottomMargin = dp(12);
@@ -379,7 +386,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         return panel;
     }
 
-    private LinearLayout buildAccessCard() {
+    private LinearLayout buildAccessCard(boolean carHeadUnit) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(14), dp(12), dp(14), dp(12));
@@ -411,7 +418,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         gLp.rightMargin = dp(8);
         actionsRow.addView(grantBtn, gLp);
 
-        Button hiddenMenuBtn = makeOutlineButton("Меню скрыто на ГУ?");
+        Button hiddenMenuBtn = makeOutlineButton(UiLayoutAdvisor.hiddenSettingsButtonLabel(carHeadUnit));
         hiddenMenuBtn.setOnClickListener(v -> {
             adbFallbackExpanded = !adbFallbackExpanded;
             if (adbHelpBox != null) {
@@ -432,7 +439,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         hLp.topMargin = dp(10);
 
         TextView helpText = new TextView(this);
-        helpText.setText("На части штатных магнитол системный экран вырезан. Выдайте доступ в 1 клик через веб-установщик или выполните команду ADB:");
+        helpText.setText("На части прошивок и штатных магнитол системный экран вырезан. Выдайте доступ в 1 клик через веб-установщик или выполните команду ADB:");
         helpText.setTextColor(tokens.oledTextMuted);
         helpText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         adbHelpBox.addView(helpText);
@@ -526,7 +533,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         return well;
     }
 
-    private View buildBlocklistPanel(boolean twoColumn) {
+    private View buildBlocklistPanel(boolean twoColumn, boolean carHeadUnit) {
         LinearLayout panel = makePanel();
 
         // Шапка блок-листа
@@ -659,7 +666,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         panel.addView(footerLine, flLp);
 
         autostartCheck = new CheckBox(this);
-        autostartCheck.setText("Автозапуск с зажиганием (хранит список и счётчик)");
+        autostartCheck.setText(UiLayoutAdvisor.autostartLabel(carHeadUnit));
         autostartCheck.setTextColor(tokens.textPrimary);
         autostartCheck.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         autostartCheck.setButtonTintList(ColorStateList.valueOf(tokens.signalActive));
@@ -715,8 +722,11 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         if (addOrSaveBtn != null) {
             addOrSaveBtn.setText(editingIndex >= 0 ? "Сохранить" : "+ Добавить");
         }
-        if (autostartCheck != null && autostartCheck.isChecked() != config.isAutostartEnabled()) {
-            autostartCheck.setChecked(config.isAutostartEnabled());
+        if (autostartCheck != null) {
+            autostartCheck.setText(UiLayoutAdvisor.autostartLabel(isCarHeadUnitConfig(getResources().getConfiguration())));
+            if (autostartCheck.isChecked() != config.isAutostartEnabled()) {
+                autostartCheck.setChecked(config.isAutostartEnabled());
+            }
         }
         if (themeBtn != null) {
             themeBtn.setText(twoColumn ? ("Тема: " + config.getThemeMode().labelRu()) : config.getThemeMode().labelRu());

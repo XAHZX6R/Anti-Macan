@@ -22,6 +22,28 @@ public final class UiLayoutAdvisor {
         return w > h && w >= LANDSCAPE_MIN_WIDTH_DP;
     }
 
+    public static boolean isCarHeadUnit(int smallestWidthDp, int widthDp, int heightDp, boolean carUiMode) {
+        if (carUiMode) {
+            return true;
+        }
+        int w = Math.max(0, widthDp);
+        int h = Math.max(0, heightDp);
+        if (smallestWidthDp > 0) {
+            return smallestWidthDp >= 600 && w > h;
+        }
+        return w >= TABLET_MIN_WIDTH_DP && w > h;
+    }
+
+    public static String autostartLabel(boolean carHeadUnit) {
+        return carHeadUnit
+                ? "Автозапуск со стартом ГУ и удержание в фоне"
+                : "Автозагрузка после перезагрузки";
+    }
+
+    public static String hiddenSettingsButtonLabel(boolean carHeadUnit) {
+        return carHeadUnit ? "Меню скрыто на ГУ?" : "Настройки скрыты?";
+    }
+
     public static boolean resolveDarkTheme(
             AntiMacanConfig.ThemeMode mode,
             boolean systemNightActive,

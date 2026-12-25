@@ -247,6 +247,19 @@ public final class AntiMacanCoreTest {
         assertEquals("000", UiLayoutAdvisor.formatOdometer(-5), "Отрицательный одометр безопасен");
         assertEquals(46, UiLayoutAdvisor.recommendedChipHeightDp(true), "Чип на ГУ 46dp");
         assertEquals(42, UiLayoutAdvisor.recommendedChipHeightDp(false), "Чип на смартфоне 42dp");
+
+        // Разделение подписей: смартфон (портрет/ландшафт) vs автомагнитола ГУ
+        assertEquals(false, UiLayoutAdvisor.isCarHeadUnit(390, 390, 844, false), "Смартфон портрет != ГУ");
+        assertEquals(false, UiLayoutAdvisor.isCarHeadUnit(390, 844, 390, false), "Смартфон ландшафт != ГУ");
+        assertEquals(true, UiLayoutAdvisor.isCarHeadUnit(720, 1920, 720, false), "ГУ 1920x720 sw=720 -> ГУ");
+        assertEquals(true, UiLayoutAdvisor.isCarHeadUnit(720, 1280, 720, false), "ГУ 1280x720 sw=720 -> ГУ");
+        assertEquals(true, UiLayoutAdvisor.isCarHeadUnit(390, 844, 390, true), "UI_MODE_TYPE_CAR -> ГУ");
+        assertEquals(false, UiLayoutAdvisor.isCarHeadUnit(0, 412, 915, false), "Fallback без sw: узкий -> смартфон");
+        assertEquals(true, UiLayoutAdvisor.isCarHeadUnit(0, 1280, 720, false), "Fallback без sw: широкий -> ГУ");
+        assertEquals("Автозагрузка после перезагрузки", UiLayoutAdvisor.autostartLabel(false), "Подпись на смартфоне");
+        assertEquals("Автозапуск со стартом ГУ и удержание в фоне", UiLayoutAdvisor.autostartLabel(true), "Подпись на ГУ");
+        assertEquals("Настройки скрыты?", UiLayoutAdvisor.hiddenSettingsButtonLabel(false), "Кнопка на смартфоне");
+        assertEquals("Меню скрыто на ГУ?", UiLayoutAdvisor.hiddenSettingsButtonLabel(true), "Кнопка на ГУ");
     }
 
     private static void testThemeModePersistenceAndUndoInsert() {
