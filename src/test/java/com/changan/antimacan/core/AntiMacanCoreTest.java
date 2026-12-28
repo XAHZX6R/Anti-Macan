@@ -30,6 +30,10 @@ public final class AntiMacanCoreTest {
         testTrackVersionFilterAndArtistExtraction();
         testBlocklistCodecRoundtripAndFailClosed();
         testTempPauseHistoryTopHitsAndMigration();
+        testGtLicenseAndSecurityFailClosed();
+        testAllGtThemesContrastAndEffectiveFallback();
+        testPresetsAndCustomProfileLimit();
+        testTelevisionModeAdvisor();
         System.out.println("ALL ANTI-MACAN TESTS PASSED: " + passed + " checks OK");
     }
 
@@ -444,6 +448,150 @@ public final class AntiMacanCoreTest {
         assertEquals(0, cleared.getSkipHistory().size(), "История очищена");
         assertEquals(0, cleared.getHitCounts().size(), "Топ очищен");
         assertEquals(Collections.singletonList("MACAN"), cleared.getBlockedArtists(), "Блок-лист сохранён при очистке");
+    }
+
+    private static void testGtLicenseAndSecurityFailClosed() {
+        String code1 = GtLicenseVerifier.computeDeviceCode("900000001_fake_hu");
+        String code2 = GtLicenseVerifier.computeDeviceCode("900000001_fake_hu");
+        String codeOther = GtLicenseVerifier.computeDeviceCode("900000002_fake_tv");
+        assertTrue(code1.startsWith("AM-") && code1.length() == 12, "Формат кода устройства AM-XXXX-XXXX");
+        assertEquals(code1, code2, "Код устройства детерминирован");
+        assertTrue(!code1.equals(codeOther), "Разные ANDROID_ID дают разные коды");
+        assertEquals(GtLicenseVerifier.normalizeDevice8(code1),
+                GtLicenseVerifier.normalizeDevice8(code1.toLowerCase(java.util.Locale.ROOT).replace("-", "")),
+                "Нормализация регистра и дефисов");
+
+        // Генерируем тестовую пару ключей EC P-256 в памяти (без касания боевого ключа)
+        try {
+            java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("EC");
+            kpg.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+            java.security.KeyPair kp = kpg.generateKeyPair();
+            String pubB64 = java.util.Base64.getEncoder().encodeToString(kp.getPublic().getEncoded());
+
+            String d8 = GtLicenseVerifier.normalizeDevice8(code1);
+            String payload = "v1|" + d8 + "|1766900000|CHANGAN UNI-V";
+            byte[] payloadBytes = payload.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            java.security.Signature signer = java.security.Signature.getInstance("SHA256withECDSA");
+            signer.initSign(kp.getPrivate());
+            signer.update(payloadBytes);
+            byte[] sigBytes = signer.sign();
+
+            java.util.Base64.Encoder urlEnc = java.util.Base64.getUrlEncoder().withoutPadding();
+            String validKey = "AMGT1." + urlEnc.encodeToString(payloadBytes) + "." + urlEnc.encodeToString(sigBytes);
+
+            GtLicenseVerifier.VerificationResult ok =
+                    GtLicenseVerifier.verifyWithPublicKey(validKey, code1, pubB64);
+            assertEquals(true, ok.isValid(), "Валидный ключ EC P-256 принят");
+            assertEquals("CHANGAN UNI-V", ok.getBadge(), "Шильдик извлечён");
+            assertEquals(code1, ok.getDeviceCode(), "Код совпал");
+
+            // Чужое устройство отклоняется
+            GtLicenseVerifier.VerificationResult wrong =
+                    GtLicenseVerifier.verifyWithPublicKey(validKey, codeOther, pubB64);
+            assertEquals(false, wrong.isValid(), "Чужое устройство отклонено");
+            assertTrue(wrong.getMessage().contains(code1), "Понятное сообщение о другом устройстве");
+
+            // Подмена подписи отклоняется
+            byte[] tamperedSig = sigBytes.clone();
+            tamperedSig[tamperedSig.length - 1] ^= 0x01;
+            String badKey = "AMGT1." + urlEnc.encodeToString(payloadBytes) + "." + urlEnc.encodeToString(tamperedSig);
+            assertEquals(false, GtLicenseVerifier.verifyWithPublicKey(badKey, code1, pubB64).isValid(),
+                    "Подменённая подпись отклонена");
+
+            // Подмена payload (шильдика) отклоняется
+            String forgedPayload = "v1|" + d8 + "|1766900000|FORGED";
+            String forgedKey = "AMGT1." + urlEnc.encodeToString(forgedPayload.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                    + "." + urlEnc.encodeToString(sigBytes);
+            assertEquals(false, GtLicenseVerifier.verifyWithPublicKey(forgedKey, code1, pubB64).isValid(),
+                    "Подменённый payload отклонён");
+
+            // Мусорные входы fail-closed
+            assertEquals(false, GtLicenseVerifier.verifyWithPublicKey("", code1, pubB64).isValid(), "Пустой ключ");
+            assertEquals(false, GtLicenseVerifier.verifyWithPublicKey("AMGT1.bad.key", code1, pubB64).isValid(), "Мусорный ключ");
+            assertEquals(false, GtLicenseVerifier.verifyWithPublicKey("INVALID", code1, pubB64).isValid(), "Без префикса");
+        } catch (Exception e) {
+            throw new AssertionError("Ошибка теста EC P-256: " + e.getMessage(), e);
+        }
+    }
+
+    private static void testAllGtThemesContrastAndEffectiveFallback() {
+        for (AntiMacanConfig.GtTheme gt : AntiMacanConfig.GtTheme.values()) {
+            for (boolean dark : new boolean[] {true, false}) {
+                UiThemeTokens t = UiThemeTokens.resolve(dark, gt);
+                String tag = gt.name() + (dark ? "/dark" : "/light");
+                assertTrue(UiThemeTokens.contrastRatio(t.textPrimary, t.panelBg) >= 4.5,
+                        tag + " textPrimary contrast");
+                assertTrue(UiThemeTokens.contrastRatio(t.textSecondary, t.panelBg) >= 4.5,
+                        tag + " textSecondary contrast");
+                assertTrue(UiThemeTokens.contrastRatio(t.onSignalText, t.signalActive) >= 4.5,
+                        tag + " onSignalText contrast");
+                assertTrue(UiThemeTokens.contrastRatio(t.oledTextPrimary, t.oledWellBg) >= 7.0,
+                        tag + " oledTextPrimary contrast");
+            }
+        }
+
+        AntiMacanConfig cfg = AntiMacanConfig.defaults()
+                .withGtTheme(AntiMacanConfig.GtTheme.CARBON_GOLD)
+                .withRockerStyle(AntiMacanConfig.RockerStyle.VU_METER)
+                .withGtCustomBadge("CHANGAN UNI-V");
+        // Без валидной лицензии эффективно откатывается к классике
+        assertEquals(AntiMacanConfig.GtTheme.BRAUN, cfg.effectiveGtTheme(false), "Без GT тема = BRAUN");
+        assertEquals(AntiMacanConfig.RockerStyle.CLASSIC, cfg.effectiveRockerStyle(false), "Без GT клавиша = CLASSIC");
+        // С активной лицензией применяются GT-настройки
+        assertEquals(AntiMacanConfig.GtTheme.CARBON_GOLD, cfg.effectiveGtTheme(true), "С GT тема = CARBON_GOLD");
+        assertEquals(AntiMacanConfig.RockerStyle.VU_METER, cfg.effectiveRockerStyle(true), "С GT клавиша = VU_METER");
+
+        AntiMacanConfig restored = AntiMacanConfig.fromMap(cfg.toMap());
+        assertEquals(AntiMacanConfig.GtTheme.CARBON_GOLD, restored.getGtTheme(), "GtTheme сохранена");
+        assertEquals(AntiMacanConfig.RockerStyle.VU_METER, restored.getRockerStyle(), "RockerStyle сохранён");
+        assertEquals("CHANGAN UNI-V", restored.getGtCustomBadge(), "Шильдик сохранён");
+    }
+
+    private static void testPresetsAndCustomProfileLimit() {
+        List<ArtistPreset> builtIn = ArtistPreset.builtInPresets();
+        assertTrue(builtIn.size() >= 4, "4 встроенных пресета");
+        assertEquals(false, builtIn.get(0).isRequiresGt(), "Базовый пресет бесплатный");
+        assertEquals(true, builtIn.get(1).isRequiresGt(), "GT-пресет помечен requiresGt");
+
+        AntiMacanConfig cfg = AntiMacanConfig.defaults().applyPreset(builtIn.get(3));
+        assertEquals(true, cfg.isBlockSpedUp(), "Пресет включил Sped Up");
+        assertEquals(true, cfg.isBlockSlowed(), "Пресет включил Slowed");
+        assertEquals(true, cfg.isBlockRemix(), "Пресет включил Remix");
+        assertEquals("gt-pure-originals", cfg.getActivePresetId(), "Активный пресет сохранён");
+
+        // Сохранение пользовательских пресетов + кодирование с символами '|' и кириллицей
+        cfg = cfg.addArtist("FAKE_TEST_ARTIST")
+                .saveCurrentAsCustomPreset("Семья | Дорога", 1700000001000L);
+        assertEquals(1, cfg.getCustomPresets().size(), "1 пользовательский пресет");
+        String customId = cfg.getCustomPresets().get(0).getId();
+
+        AntiMacanConfig reloaded = AntiMacanConfig.fromMap(cfg.toMap());
+        assertEquals(1, reloaded.getCustomPresets().size(), "Свой пресет восстановлен после перезапуска");
+        assertEquals("Семья Дорога", reloaded.getCustomPresets().get(0).getName(), "Имя безопасно очищено");
+        assertEquals(true, reloaded.getCustomPresets().get(0).isBlockSpedUp(), "Флаги версий сохранены в пресете");
+        assertTrue(reloaded.getCustomPresets().get(0).getArtists().contains("FAKE_TEST_ARTIST"),
+                "Артист сохранён в пресете");
+
+        // Проверка лимита 12 пользовательских пресетов
+        AntiMacanConfig many = reloaded;
+        for (int i = 2; i <= 15; i++) {
+            many = many.saveCurrentAsCustomPreset("Пресет " + i, 1700000001000L + i);
+        }
+        assertEquals(ArtistPreset.MAX_CUSTOM_PRESETS, many.getCustomPresets().size(),
+                "Лимит пользовательских пресетов = 12");
+
+        AntiMacanConfig removed = reloaded.removeCustomPreset(customId);
+        assertEquals(0, removed.getCustomPresets().size(), "Удаление пользовательского пресета");
+    }
+
+    private static void testTelevisionModeAdvisor() {
+        assertEquals(true, UiLayoutAdvisor.isTelevision(true, false), "TV UI mode");
+        assertEquals(true, UiLayoutAdvisor.isTelevision(false, true), "Leanback feature");
+        assertEquals(false, UiLayoutAdvisor.isTelevision(false, false), "Не ТВ");
+        assertEquals("Автозапуск при включении ТВ и удержание в фоне",
+                UiLayoutAdvisor.autostartLabel(false, true), "Подпись автозапуска на ТВ");
+        assertEquals("Меню скрыто на ТВ?",
+                UiLayoutAdvisor.hiddenSettingsButtonLabel(false, true), "Подпись скрытого меню на ТВ");
     }
 
     private static void assertTrue(boolean cond, String msg) {

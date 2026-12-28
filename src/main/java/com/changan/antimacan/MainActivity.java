@@ -32,6 +32,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 import com.changan.antimacan.core.AntiMacanConfig;
 import com.changan.antimacan.core.ArtistBlockMatcher;
+import com.changan.antimacan.core.ArtistPreset;
+import com.changan.antimacan.core.GtLicenseVerifier;
 import com.changan.antimacan.core.UiLayoutAdvisor;
 import com.changan.antimacan.core.UiThemeTokens;
 import com.changan.antimacan.ui.FlowChipLayout;
@@ -48,6 +50,8 @@ import java.util.Locale;
  */
 public final class MainActivity extends Activity implements MediaWatchListenerService.LiveUiListener {
     private static final String ACTION_QS_TILE_PREFS = "android.service.quicksettings.action.QS_TILE_PREFERENCES";
+    private static final String ACTION_ACTIVATE_GT = "com.changan.antimacan.ACTIVATE_GT";
+    private static final String EXTRA_GT_KEY = "gt_key";
     private static final String ADB_LISTENER_CMD =
             "adb shell cmd notification allow_listener com.changan.antimacan/com.changan.antimacan.MediaWatchListenerService";
     private static final long UNDO_TIMEOUT_MS = 5000L;
@@ -69,6 +73,10 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             uiHandler.postDelayed(this, 1000L);
         }
     };
+
+    private boolean isTvMode = false;
+    private boolean gtUnlocked = false;
+    private String localDeviceCode = "";
 
     private AntiMacanConfig config;
     private UiThemeTokens tokens = UiThemeTokens.dark();
@@ -120,18 +128,49 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         config = PrefsRepo.load(this);
         PrefsRepo.save(this, config);
         lastDisplayedSkipped = config.getSkippedCount();
+        localDeviceCode = DeviceIdHelper.getDeviceCode(this);
+        isTvMode = DeviceIdHelper.isTelevision(this);
+        handleIncomingIntent(getIntent());
         AntiMacanBootService.syncAutostartState(this);
         if (getIntent() != null && ACTION_QS_TILE_PREFS.equals(getIntent().getAction())) {
             openSettings(false);
         }
         rebuildUi(null);
+        if (isTvMode && rockerView != null) {
+            rockerView.post(() -> {
+                if (rockerView != null) {
+                    rockerView.requestFocus();
+                }
+            });
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent);
         if (intent != null && ACTION_QS_TILE_PREFS.equals(intent.getAction())) {
             openSettings(false);
+        }
+        rebuildUi(currentInputDraft());
+    }
+
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null || !ACTION_ACTIVATE_GT.equals(intent.getAction())) {
+            return;
+        }
+        String key = intent.getStringExtra(EXTRA_GT_KEY);
+        GtLicenseVerifier.VerificationResult res = GtLicenseVerifier.verifyForDevice(key, localDeviceCode);
+        if (res.isValid()) {
+            config = config.withGtLicenseKey(key);
+            if (!res.getBadge().isEmpty() && config.getGtCustomBadge().isEmpty()) {
+                config = config.withGtCustomBadge(res.getBadge());
+            }
+            PrefsRepo.save(this, config);
+            Toast.makeText(this, "GT Edition активирован!", Toast.LENGTH_LONG).show();
+        } else {
+            Toast.makeText(this, res.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -234,10 +273,13 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
 
     private void rebuildUi(String draft) {
         Configuration resCfg = getResources().getConfiguration();
-        boolean twoColumn = UiLayoutAdvisor.isTwoColumnDashboard(resCfg.screenWidthDp, resCfg.screenHeightDp);
+        isTvMode = DeviceIdHelper.isTelevision(this);
+        localDeviceCode = DeviceIdHelper.getDeviceCode(this);
+        gtUnlocked = config.isGtUnlockedForDevice(localDeviceCode);
+        boolean twoColumn = isTvMode || UiLayoutAdvisor.isTwoColumnDashboard(resCfg.screenWidthDp, resCfg.screenHeightDp);
         boolean systemNight = (resCfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         boolean useDark = UiLayoutAdvisor.resolveDarkTheme(config.getThemeMode(), systemNight, twoColumn);
-        tokens = UiThemeTokens.resolve(useDark);
+        tokens = UiThemeTokens.resolve(useDark, config.effectiveGtTheme(gtUnlocked));
 
         InstrumentViews.applySystemBarAppearance(this, tokens);
         setContentView(buildRootLayout(resCfg, twoColumn));
@@ -253,8 +295,8 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     }
 
     private View buildRootLayout(Configuration resCfg, boolean twoColumn) {
-        int padH = dp(twoColumn ? 20 : 14);
-        int padV = dp(twoColumn ? 14 : 12);
+        int padH = dp(isTvMode ? 28 : (twoColumn ? 20 : 14));
+        int padV = dp(isTvMode ? 20 : (twoColumn ? 14 : 12));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -319,6 +361,21 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         title.setLetterSpacing(0.02f);
         bar.addView(title);
 
+        if (gtUnlocked) {
+            TextView gtPill = new TextView(this);
+            gtPill.setText("GT");
+            gtPill.setTextColor(tokens.onSignalText);
+            gtPill.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            gtPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            gtPill.setLetterSpacing(0.08f);
+            gtPill.setPadding(dp(7), dp(2), dp(7), dp(2));
+            gtPill.setBackground(InstrumentViews.roundedBox(this, tokens.signalActive, 0, 6, 0));
+            LinearLayout.LayoutParams gtLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            gtLp.leftMargin = dp(8);
+            bar.addView(gtPill, gtLp);
+        }
+
         bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
         LinearLayout statusPill = new LinearLayout(this);
@@ -363,6 +420,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
 
         rockerView = new TactileRockerView(this);
         rockerView.setTheme(tokens);
+        rockerView.setRockerStyle(config.effectiveRockerStyle(gtUnlocked));
         rockerView.setCompact(!twoColumn || resCfg.screenHeightDp < 440);
         rockerView.setOnClickListener(v -> {
             long nowWall = System.currentTimeMillis();
@@ -524,7 +582,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         actionsRow.addView(grantBtn, gLp);
 
         Button hiddenMenuBtn = InstrumentViews.makeOutlineButton(
-                this, tokens, UiLayoutAdvisor.hiddenSettingsButtonLabel(carHeadUnit));
+                this, tokens, UiLayoutAdvisor.hiddenSettingsButtonLabel(carHeadUnit, isTvMode));
         hiddenMenuBtn.setOnClickListener(v -> {
             adbFallbackExpanded = !adbFallbackExpanded;
             if (adbHelpBox != null) {
@@ -545,7 +603,9 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         hLp.topMargin = dp(10);
 
         TextView helpText = new TextView(this);
-        helpText.setText("На части прошивок и штатных магнитол системный экран вырезан. Выдайте доступ в 1 клик через веб-установщик или выполните команду ADB:");
+        helpText.setText(isTvMode
+                ? "Если экран доступа скрыт на телевизоре, запустите Wi-Fi установщик (порт :5555) или выполните команду ADB:"
+                : "На части прошивок и штатных магнитол системный экран вырезан. Выдайте доступ в 1 клик через веб-установщик или выполните команду ADB:");
         helpText.setTextColor(tokens.oledTextMuted);
         helpText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         adbHelpBox.addView(helpText);
@@ -634,7 +694,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         statsTextCol.setOnClickListener(v -> openSettings(true));
 
         oledOdometerView = new TextView(this);
-        oledOdometerView.setTextColor(0xFFFF7A4D);
+        oledOdometerView.setTextColor(tokens.signalActive);
         oledOdometerView.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
         oledOdometerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         oledOdometerView.setLetterSpacing(0.06f);
@@ -656,12 +716,12 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         Button shareBtn = new Button(this);
         shareBtn.setText(twoColumn ? "Поделиться итогами" : "Поделиться");
         shareBtn.setAllCaps(false);
-        shareBtn.setTextColor(0xFF111214);
+        shareBtn.setTextColor(tokens.onSignalText);
         shareBtn.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         shareBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         shareBtn.setPadding(dp(12), 0, dp(12), 0);
         shareBtn.setStateListAnimator(null);
-        shareBtn.setBackground(InstrumentViews.rippleBox(this, tokens, 0xFFFF5722, 0xFFFF5722, 9, 0));
+        shareBtn.setBackground(InstrumentViews.rippleBox(this, tokens, tokens.signalActive, tokens.signalActive, 9, 0));
         shareBtn.setContentDescription("Поделиться карточкой итогов");
         shareBtn.setOnClickListener(v -> StatsCardRenderer.showShareCardDialog(
                 this, config, tokens, () -> openSettings(true)));
@@ -810,8 +870,14 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         editHintView.setText("Нажмите на исполнителя, чтобы изменить  ·  × — удалить");
         editHintView.setTextColor(tokens.textSecondary);
         editHintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        editHintView.setPadding(dp(2), dp(10), dp(2), dp(6));
+        editHintView.setPadding(dp(2), dp(8), dp(2), dp(6));
         panel.addView(editHintView);
+
+        View presetsStrip = buildQuickPresetsRow();
+        LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        psLp.bottomMargin = dp(6);
+        panel.addView(presetsStrip, psLp);
 
         chipContainer = new FlowChipLayout(this, dp(8), dp(8));
         emptyListHint = new TextView(this);
@@ -857,6 +923,47 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         panel.addView(promoBanner, pbLp);
 
         return panel;
+    }
+
+    private View buildQuickPresetsRow() {
+        FlowChipLayout row = new FlowChipLayout(this, dp(6), dp(6));
+        List<ArtistPreset> all = new ArrayList<>(ArtistPreset.builtInPresets());
+        all.addAll(config.getCustomPresets());
+        int shown = 0;
+        for (final ArtistPreset preset : all) {
+            if (shown >= 5) {
+                break;
+            }
+            boolean locked = preset.isRequiresGt() && !gtUnlocked;
+            boolean active = !locked && preset.getId().equals(config.getActivePresetId());
+            String label = locked ? (preset.getName() + " [GT]") : preset.getName();
+            Button b = active
+                    ? InstrumentViews.makeAccentButton(this, tokens, label)
+                    : InstrumentViews.makeOutlineButton(this, tokens, label);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            b.setPadding(dp(9), 0, dp(9), 0);
+            b.setOnClickListener(v -> {
+                if (locked) {
+                    Toast.makeText(this, "Пресет входит в GT Edition — откройте Настройки", Toast.LENGTH_SHORT).show();
+                    openSettings(false);
+                    return;
+                }
+                config = config.applyPreset(preset);
+                PrefsRepo.save(this, config);
+                editingIndex = -1;
+                MediaWatchListenerService.triggerImmediateCheck();
+                renderConfigState();
+                rebuildUi(null);
+            });
+            row.addView(b, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
+            shown++;
+        }
+        Button manageBtn = InstrumentViews.makeOutlineButton(this, tokens, "+ Пресеты");
+        manageBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        manageBtn.setPadding(dp(9), 0, dp(9), 0);
+        manageBtn.setOnClickListener(v -> openSettings(false));
+        row.addView(manageBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
+        return row;
     }
 
     private LinearLayout buildCapabilitiesBanner() {

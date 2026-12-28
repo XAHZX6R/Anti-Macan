@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.util.TypedValue;
 import android.view.View;
@@ -42,11 +43,22 @@ public final class InstrumentViews {
 
     public static RippleDrawable rippleBox(
             Context ctx, UiThemeTokens tokens, int fill, int stroke, float radiusDp, float strokeDp) {
-        GradientDrawable content = roundedBox(ctx, fill, stroke, radiusDp, strokeDp);
+        boolean isAccentFill = fill == tokens.signalActive;
+        int focusStroke = isAccentFill ? 0xFFFFFFFF : tokens.signalActive;
+        float focusStrokeDp = Math.max(2.5f, strokeDp);
+
+        StateListDrawable states = new StateListDrawable();
+        states.addState(
+                new int[] {android.R.attr.state_focused},
+                roundedBox(ctx, fill, focusStroke, radiusDp, focusStrokeDp));
+        states.addState(
+                new int[] {},
+                roundedBox(ctx, fill, stroke, radiusDp, strokeDp));
+
         int rippleColor = tokens.dark ? 0x29FFFFFF : 0x1F000000;
         return new RippleDrawable(
                 ColorStateList.valueOf(rippleColor),
-                content,
+                states,
                 roundedBox(ctx, Color.WHITE, 0, radiusDp, 0));
     }
 

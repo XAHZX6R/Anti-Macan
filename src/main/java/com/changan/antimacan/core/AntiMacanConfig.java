@@ -75,8 +75,85 @@ public final class AntiMacanConfig {
     public static final String KEY_BLOCK_SLOWED = "block_slowed";
     public static final String KEY_BLOCK_REMIX = "block_remix";
     public static final String KEY_BLOCK_LIVE = "block_live";
+    public enum GtTheme {
+        BRAUN("Классика Braun", false),
+        CARBON_GOLD("Карбон Gold", true),
+        COBALT_SPORT("Кобальт Sport", true),
+        TUBE_HIFI("Ламповый Hi-Fi", true);
+
+        private final String labelRu;
+        private final boolean requiresGt;
+
+        GtTheme(String labelRu, boolean requiresGt) {
+            this.labelRu = labelRu;
+            this.requiresGt = requiresGt;
+        }
+
+        public String labelRu() {
+            return labelRu;
+        }
+
+        public boolean requiresGt() {
+            return requiresGt;
+        }
+
+        public static GtTheme parse(String raw) {
+            if (raw == null) {
+                return BRAUN;
+            }
+            String norm = raw.trim().toUpperCase(Locale.ROOT);
+            for (GtTheme t : values()) {
+                if (t.name().equals(norm)) {
+                    return t;
+                }
+            }
+            return BRAUN;
+        }
+    }
+
+    public enum RockerStyle {
+        CLASSIC("Классика Braun", false),
+        CARBON_GT("Карбон GT", true),
+        VU_METER("Студийный VU-метр", true);
+
+        private final String labelRu;
+        private final boolean requiresGt;
+
+        RockerStyle(String labelRu, boolean requiresGt) {
+            this.labelRu = labelRu;
+            this.requiresGt = requiresGt;
+        }
+
+        public String labelRu() {
+            return labelRu;
+        }
+
+        public boolean requiresGt() {
+            return requiresGt;
+        }
+
+        public static RockerStyle parse(String raw) {
+            if (raw == null) {
+                return CLASSIC;
+            }
+            String norm = raw.trim().toUpperCase(Locale.ROOT);
+            for (RockerStyle s : values()) {
+                if (s.name().equals(norm)) {
+                    return s;
+                }
+            }
+            return CLASSIC;
+        }
+    }
+
     public static final String KEY_SKIP_HISTORY = "skip_history_v1";
     public static final String KEY_HIT_COUNTS = "hit_counts_v1";
+    public static final String KEY_GT_LICENSE = "gt_license_key_v1";
+    public static final String KEY_GT_THEME = "gt_theme_v1";
+    public static final String KEY_ROCKER_STYLE = "gt_rocker_style_v1";
+    public static final String KEY_GT_BADGE = "gt_custom_badge_v1";
+    public static final String KEY_CUSTOM_PRESETS = "custom_presets_v1";
+    public static final String KEY_ACTIVE_PRESET = "active_preset_id_v1";
 
     public static final String DEFAULT_ARTIST = "MACAN";
     public static final String DEFAULT_LAST_SKIPPED = "Пока ни одного трека не переключено";
@@ -103,6 +180,12 @@ public final class AntiMacanConfig {
     private final boolean blockLive;
     private final List<String> skipHistory;
     private final Map<String, Integer> hitCounts;
+    private final String gtLicenseKey;
+    private final GtTheme gtTheme;
+    private final RockerStyle rockerStyle;
+    private final String gtCustomBadge;
+    private final List<ArtistPreset> customPresets;
+    private final String activePresetId;
 
     public AntiMacanConfig(
             boolean enabled,
@@ -120,6 +203,52 @@ public final class AntiMacanConfig {
             boolean blockLive,
             List<String> skipHistory,
             Map<String, Integer> hitCounts) {
+        this(
+                enabled,
+                blockedArtists,
+                skippedCount,
+                autostartEnabled,
+                lastSkippedInfo,
+                themeMode,
+                tempPauseUntilMs,
+                allowOneTrackSig,
+                relayClickEnabled,
+                blockSpedUp,
+                blockSlowed,
+                blockRemix,
+                blockLive,
+                skipHistory,
+                hitCounts,
+                "",
+                GtTheme.BRAUN,
+                RockerStyle.CLASSIC,
+                "",
+                Collections.emptyList(),
+                "");
+    }
+
+    public AntiMacanConfig(
+            boolean enabled,
+            List<String> blockedArtists,
+            int skippedCount,
+            boolean autostartEnabled,
+            String lastSkippedInfo,
+            ThemeMode themeMode,
+            long tempPauseUntilMs,
+            String allowOneTrackSig,
+            boolean relayClickEnabled,
+            boolean blockSpedUp,
+            boolean blockSlowed,
+            boolean blockRemix,
+            boolean blockLive,
+            List<String> skipHistory,
+            Map<String, Integer> hitCounts,
+            String gtLicenseKey,
+            GtTheme gtTheme,
+            RockerStyle rockerStyle,
+            String gtCustomBadge,
+            List<ArtistPreset> customPresets,
+            String activePresetId) {
         this.enabled = enabled;
         this.autostartEnabled = autostartEnabled;
         List<String> clean = new ArrayList<>();
@@ -172,6 +301,20 @@ public final class AntiMacanConfig {
             }
         }
         this.hitCounts = Collections.unmodifiableMap(cleanHits);
+        this.gtLicenseKey = gtLicenseKey != null ? gtLicenseKey.trim() : "";
+        this.gtTheme = gtTheme != null ? gtTheme : GtTheme.BRAUN;
+        this.rockerStyle = rockerStyle != null ? rockerStyle : RockerStyle.CLASSIC;
+        this.gtCustomBadge = GtLicenseVerifier.sanitizeBadge(gtCustomBadge);
+        List<ArtistPreset> cleanPresets = new ArrayList<>();
+        if (customPresets != null) {
+            for (ArtistPreset p : customPresets) {
+                if (p != null && !p.isBuiltIn() && !p.getName().isEmpty() && cleanPresets.size() < ArtistPreset.MAX_CUSTOM_PRESETS) {
+                    cleanPresets.add(p);
+                }
+            }
+        }
+        this.customPresets = Collections.unmodifiableList(cleanPresets);
+        this.activePresetId = activePresetId != null ? activePresetId.trim() : "";
     }
 
     public AntiMacanConfig(
@@ -280,7 +423,165 @@ public final class AntiMacanConfig {
                 newBlockRemix,
                 newBlockLive,
                 newHistory,
-                newHits);
+                newHits,
+                this.gtLicenseKey,
+                this.gtTheme,
+                this.rockerStyle,
+                this.gtCustomBadge,
+                this.customPresets,
+                this.activePresetId);
+    }
+
+    private AntiMacanConfig withGtFields(
+            List<String> newArtists,
+            boolean newBlockSpedUp,
+            boolean newBlockSlowed,
+            boolean newBlockRemix,
+            boolean newBlockLive,
+            String newLicenseKey,
+            GtTheme newGtTheme,
+            RockerStyle newRockerStyle,
+            String newBadge,
+            List<ArtistPreset> newPresets,
+            String newActivePresetId) {
+        return new AntiMacanConfig(
+                this.enabled,
+                newArtists,
+                this.skippedCount,
+                this.autostartEnabled,
+                this.lastSkippedInfo,
+                this.themeMode,
+                this.tempPauseUntilMs,
+                this.allowOneTrackSig,
+                this.relayClickEnabled,
+                newBlockSpedUp,
+                newBlockSlowed,
+                newBlockRemix,
+                newBlockLive,
+                this.skipHistory,
+                this.hitCounts,
+                newLicenseKey,
+                newGtTheme,
+                newRockerStyle,
+                newBadge,
+                newPresets,
+                newActivePresetId);
+    }
+
+    public String getGtLicenseKey() {
+        return gtLicenseKey;
+    }
+
+    public GtTheme getGtTheme() {
+        return gtTheme;
+    }
+
+    public RockerStyle getRockerStyle() {
+        return rockerStyle;
+    }
+
+    public String getGtCustomBadge() {
+        return gtCustomBadge;
+    }
+
+    public List<ArtistPreset> getCustomPresets() {
+        return customPresets;
+    }
+
+    public String getActivePresetId() {
+        return activePresetId;
+    }
+
+    public boolean isGtUnlockedForDevice(String localDeviceCode) {
+        return GtLicenseVerifier.verifyForDevice(gtLicenseKey, localDeviceCode).isValid();
+    }
+
+    public GtTheme effectiveGtTheme(boolean gtUnlocked) {
+        return (!gtUnlocked && gtTheme.requiresGt()) ? GtTheme.BRAUN : gtTheme;
+    }
+
+    public RockerStyle effectiveRockerStyle(boolean gtUnlocked) {
+        return (!gtUnlocked && rockerStyle.requiresGt()) ? RockerStyle.CLASSIC : rockerStyle;
+    }
+
+    public AntiMacanConfig withGtLicenseKey(String key) {
+        return withGtFields(blockedArtists, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                key, gtTheme, rockerStyle, gtCustomBadge, customPresets, activePresetId);
+    }
+
+    public AntiMacanConfig withGtTheme(GtTheme newGtTheme) {
+        return withGtFields(blockedArtists, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                gtLicenseKey, newGtTheme, rockerStyle, gtCustomBadge, customPresets, activePresetId);
+    }
+
+    public AntiMacanConfig withRockerStyle(RockerStyle newRockerStyle) {
+        return withGtFields(blockedArtists, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                gtLicenseKey, gtTheme, newRockerStyle, gtCustomBadge, customPresets, activePresetId);
+    }
+
+    public AntiMacanConfig withGtCustomBadge(String newBadge) {
+        return withGtFields(blockedArtists, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                gtLicenseKey, gtTheme, rockerStyle, newBadge, customPresets, activePresetId);
+    }
+
+    public AntiMacanConfig applyPreset(ArtistPreset preset) {
+        if (preset == null) {
+            return this;
+        }
+        return withGtFields(
+                preset.getArtists(),
+                preset.isBlockSpedUp(),
+                preset.isBlockSlowed(),
+                preset.isBlockRemix(),
+                preset.isBlockLive(),
+                gtLicenseKey,
+                gtTheme,
+                rockerStyle,
+                gtCustomBadge,
+                customPresets,
+                preset.getId());
+    }
+
+    public AntiMacanConfig saveCurrentAsCustomPreset(String rawName, long nowMs) {
+        String name = ArtistPreset.sanitizeName(rawName);
+        if (name.isEmpty()) {
+            return this;
+        }
+        List<ArtistPreset> next = new ArrayList<>(customPresets);
+        int replaceIdx = -1;
+        for (int i = 0; i < next.size(); i++) {
+            if (next.get(i).getName().equalsIgnoreCase(name)) {
+                replaceIdx = i;
+                break;
+            }
+        }
+        ArtistPreset created = ArtistPreset.createCustom(
+                name, blockedArtists, blockSpedUp, blockSlowed, blockRemix, blockLive, nowMs);
+        if (replaceIdx >= 0) {
+            next.set(replaceIdx, created);
+        } else {
+            if (next.size() >= ArtistPreset.MAX_CUSTOM_PRESETS) {
+                return this;
+            }
+            next.add(created);
+        }
+        return withGtFields(blockedArtists, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                gtLicenseKey, gtTheme, rockerStyle, gtCustomBadge, next, created.getId());
+    }
+
+    public AntiMacanConfig removeCustomPreset(String presetId) {
+        if (presetId == null || presetId.trim().isEmpty()) {
+            return this;
+        }
+        List<ArtistPreset> next = new ArrayList<>();
+        for (ArtistPreset p : customPresets) {
+            if (!p.getId().equals(presetId)) {
+                next.add(p);
+            }
+        }
+        String nextActive = activePresetId.equals(presetId) ? "" : activePresetId;
+        return withGtFields(blockedArtists, blockSpedUp, blockSlowed, blockRemix, blockLive,
+                gtLicenseKey, gtTheme, rockerStyle, gtCustomBadge, next, nextActive);
     }
 
     public boolean isEnabled() {
@@ -589,6 +890,12 @@ public final class AntiMacanConfig {
             hitsBuf.append(e.getKey()).append(TAB).append(e.getValue());
         }
         map.put(KEY_HIT_COUNTS, hitsBuf.toString());
+        map.put(KEY_GT_LICENSE, gtLicenseKey);
+        map.put(KEY_GT_THEME, gtTheme.name());
+        map.put(KEY_ROCKER_STYLE, rockerStyle.name());
+        map.put(KEY_GT_BADGE, gtCustomBadge);
+        map.put(KEY_CUSTOM_PRESETS, ArtistPreset.encodeCustomPresets(customPresets));
+        map.put(KEY_ACTIVE_PRESET, activePresetId);
         return map;
     }
 
@@ -683,6 +990,12 @@ public final class AntiMacanConfig {
                 parseBool(map.get(KEY_BLOCK_REMIX), false),
                 parseBool(map.get(KEY_BLOCK_LIVE), false),
                 history,
-                hits);
+                hits,
+                map.get(KEY_GT_LICENSE),
+                GtTheme.parse(map.get(KEY_GT_THEME)),
+                RockerStyle.parse(map.get(KEY_ROCKER_STYLE)),
+                map.get(KEY_GT_BADGE),
+                ArtistPreset.decodeCustomPresets(map.get(KEY_CUSTOM_PRESETS)),
+                map.get(KEY_ACTIVE_PRESET));
     }
 }

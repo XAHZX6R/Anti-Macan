@@ -571,6 +571,58 @@ h3 {
   color: var(--muted);
 }
 
+.gt-panel {
+  margin-top: 16px;
+}
+
+.gt-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gt-head h2 {
+  margin: 4px 0 0;
+  font-size: 20px;
+}
+
+.gt-lead {
+  margin: 10px 0 14px;
+}
+
+.gt-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.gt-card {
+  background: var(--well);
+  border: 1px solid var(--well-line);
+  border-radius: var(--radius-md);
+  padding: 13px 14px;
+  min-width: 0;
+}
+
+.gt-card h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.gt-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.gt-actions {
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .btn-primary:hover {
     background: var(--signal-hover);
@@ -615,6 +667,9 @@ h3 {
   }
   .steps-track {
     grid-template-columns: 1fr;
+  }
+  .gt-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

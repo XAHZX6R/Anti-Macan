@@ -1,6 +1,7 @@
 package com.changan.antimacan;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.StatusBarManager;
 import android.appwidget.AppWidgetManager;
 import android.content.ClipData;
@@ -12,6 +13,7 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
@@ -28,11 +30,18 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import com.changan.antimacan.core.AntiMacanConfig;
+import com.changan.antimacan.core.ArtistPreset;
 import com.changan.antimacan.core.BlocklistCodec;
+import com.changan.antimacan.core.GtLicenseVerifier;
 import com.changan.antimacan.core.UiLayoutAdvisor;
 import com.changan.antimacan.core.UiThemeTokens;
 import com.changan.antimacan.ui.FlowChipLayout;
 import com.changan.antimacan.ui.InstrumentViews;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -45,13 +54,19 @@ import java.util.Map;
  */
 public final class SettingsActivity extends Activity {
     public static final String EXTRA_SCROLL_TO_HISTORY = "scroll_to_history";
+    private static final int REQ_PICK_GT_KEY_FILE = 4102;
+    private static final String GT_TIP_URL = "https://xahzx6r.github.io/Anti-Macan/#gt";
 
     private AntiMacanConfig config;
     private UiThemeTokens tokens = UiThemeTokens.dark();
     private boolean manualImportOpen = false;
+    private boolean isTvMode = false;
+    private boolean gtUnlocked = false;
+    private String localDeviceCode = "";
     private ScrollView outerScroll;
     private View historyPanelRef;
     private EditText importInput;
+    private EditText badgeInput;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,19 +103,25 @@ public final class SettingsActivity extends Activity {
 
     private void rebuildUi() {
         Configuration resCfg = getResources().getConfiguration();
-        boolean twoColumn = UiLayoutAdvisor.isTwoColumnDashboard(resCfg.screenWidthDp, resCfg.screenHeightDp);
+        isTvMode = DeviceIdHelper.isTelevision(this);
+        localDeviceCode = DeviceIdHelper.getDeviceCode(this);
+        gtUnlocked = config.isGtUnlockedForDevice(localDeviceCode);
+        boolean twoColumn = isTvMode || UiLayoutAdvisor.isTwoColumnDashboard(resCfg.screenWidthDp, resCfg.screenHeightDp);
         boolean systemNight = (resCfg.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         boolean carUi = (resCfg.uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_CAR;
         boolean carHeadUnit = UiLayoutAdvisor.isCarHeadUnit(
                 resCfg.smallestScreenWidthDp, resCfg.screenWidthDp, resCfg.screenHeightDp, carUi);
-        tokens = UiThemeTokens.resolve(UiLayoutAdvisor.resolveDarkTheme(config.getThemeMode(), systemNight, twoColumn));
+        tokens = UiThemeTokens.resolve(
+                UiLayoutAdvisor.resolveDarkTheme(config.getThemeMode(), systemNight, twoColumn),
+                config.effectiveGtTheme(gtUnlocked));
 
         InstrumentViews.applySystemBarAppearance(this, tokens);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(tokens.chassisBg);
-        root.setPadding(dp(twoColumn ? 20 : 14), dp(twoColumn ? 14 : 12), dp(twoColumn ? 20 : 14), dp(24));
+        root.setPadding(dp(isTvMode ? 28 : (twoColumn ? 20 : 14)), dp(isTvMode ? 20 : (twoColumn ? 14 : 12)),
+                dp(isTvMode ? 28 : (twoColumn ? 20 : 14)), dp(24));
 
         // Верхняя шапка
         root.addView(buildHeader(), new LinearLayout.LayoutParams(
@@ -108,6 +129,8 @@ public final class SettingsActivity extends Activity {
 
         LinearLayout leftCol = new LinearLayout(this);
         leftCol.setOrientation(LinearLayout.VERTICAL);
+        addWithBottomGap(leftCol, buildGtEditionPanel(), 12);
+        addWithBottomGap(leftCol, buildPresetsPanel(), 12);
         addWithBottomGap(leftCol, buildSystemPanel(carHeadUnit), 12);
         addWithBottomGap(leftCol, buildVersionFiltersPanel(), 12);
         leftCol.addView(buildExchangePanel());
@@ -176,7 +199,7 @@ public final class SettingsActivity extends Activity {
         panel.addView(makeSectionTitle("Система, шторка и рабочий стол"));
 
         CheckBox autostartCheck = makeStyledCheck(
-                UiLayoutAdvisor.autostartLabel(carHeadUnit),
+                UiLayoutAdvisor.autostartLabel(carHeadUnit, isTvMode),
                 config.isAutostartEnabled());
         autostartCheck.setOnCheckedChangeListener((btn, checked) -> {
             config = config.withAutostartEnabled(checked);
@@ -185,20 +208,22 @@ public final class SettingsActivity extends Activity {
         });
         panel.addView(autostartCheck);
 
-        // Кнопки добавления плитки в шторку и виджета 2x1 на экран
-        FlowChipLayout shortcutsRow = new FlowChipLayout(this, dp(8), dp(8));
-        Button tileBtn = InstrumentViews.makeOutlineButton(this, tokens, "Добавить плитку в шторку");
-        tileBtn.setOnClickListener(v -> requestAddQuickSettingsTile());
-        shortcutsRow.addView(tileBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        // На Android TV нет стандартной шторки Quick Settings и телефонного виджета
+        if (!isTvMode) {
+            FlowChipLayout shortcutsRow = new FlowChipLayout(this, dp(8), dp(8));
+            Button tileBtn = InstrumentViews.makeOutlineButton(this, tokens, "Добавить плитку в шторку");
+            tileBtn.setOnClickListener(v -> requestAddQuickSettingsTile());
+            shortcutsRow.addView(tileBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
 
-        Button widgetBtn = InstrumentViews.makeOutlineButton(this, tokens, "Виджет 2×1 на экран");
-        widgetBtn.setOnClickListener(v -> requestPinHomeWidget());
-        shortcutsRow.addView(widgetBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+            Button widgetBtn = InstrumentViews.makeOutlineButton(this, tokens, "Виджет 2×1 на экран");
+            widgetBtn.setOnClickListener(v -> requestPinHomeWidget());
+            shortcutsRow.addView(widgetBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
 
-        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        srLp.topMargin = dp(10);
-        panel.addView(shortcutsRow, srLp);
+            LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            srLp.topMargin = dp(10);
+            panel.addView(shortcutsRow, srLp);
+        }
 
         // Щелчок реле
         LinearLayout relayRow = new LinearLayout(this);
@@ -532,6 +557,371 @@ public final class SettingsActivity extends Activity {
                 ? ("Добавлено новых исполнителей: " + added)
                 : "Все исполнители из списка уже в блоке", Toast.LENGTH_SHORT).show();
         rebuildUi();
+    }
+
+    private View buildGtEditionPanel() {
+        LinearLayout panel = InstrumentViews.makePanel(this, tokens);
+        panel.addView(makeSectionTitle(gtUnlocked ? "GT Edition — активирован" : "GT Edition и поддержка автора"));
+
+        TextView info = new TextView(this);
+        info.setText(gtUnlocked
+                ? "Спасибо за поддержку! Открыты все приборные темы, стили клавиши, пресеты и именной шильдик на карточке итогов."
+                : "Поддержите автора чаевыми — один ключ открывает GT Edition сразу на 3 устройствах (машина, телефон и ТВ): темы, VU-метр, готовые пресеты и свой шильдик.");
+        info.setTextColor(tokens.textSecondary);
+        info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        info.setPadding(dp(2), 0, 0, dp(10));
+        panel.addView(info);
+
+        // Код устройства
+        LinearLayout codeWell = new LinearLayout(this);
+        codeWell.setOrientation(LinearLayout.HORIZONTAL);
+        codeWell.setGravity(Gravity.CENTER_VERTICAL);
+        codeWell.setPadding(dp(12), dp(8), dp(10), dp(8));
+        codeWell.setBackground(InstrumentViews.roundedBox(this, tokens.oledWellBg, tokens.oledWellBorder, 10, 1));
+
+        TextView codeTv = new TextView(this);
+        codeTv.setText(gtUnlocked ? ("СТАТУС: GT ACTIVE  ·  " + localDeviceCode) : ("КОД: " + localDeviceCode));
+        codeTv.setTextColor(tokens.signalActive);
+        codeTv.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        codeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        codeWell.addView(codeTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button copyCodeBtn = InstrumentViews.makeOutlineButton(this, tokens, "Копировать");
+        copyCodeBtn.setOnClickListener(v -> copyPlainText("Код устройства", localDeviceCode, "Код " + localDeviceCode + " скопирован"));
+        codeWell.addView(copyCodeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+        addWithBottomGap(panel, codeWell, 10);
+
+        if (!gtUnlocked) {
+            FlowChipLayout actions = new FlowChipLayout(this, dp(8), dp(8));
+            Button tipBtn = InstrumentViews.makeAccentButton(this, tokens, "Получить ключ за чаевые");
+            tipBtn.setOnClickListener(v -> openExternalUrl(GT_TIP_URL));
+            actions.addView(tipBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+
+            Button pasteKeyBtn = InstrumentViews.makeOutlineButton(this, tokens, "Вставить ключ");
+            pasteKeyBtn.setOnClickListener(v -> activateGtFromClipboard());
+            actions.addView(pasteKeyBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+
+            Button fileKeyBtn = InstrumentViews.makeOutlineButton(this, tokens, "Из файла");
+            fileKeyBtn.setOnClickListener(v -> openGtKeyFilePicker());
+            actions.addView(fileKeyBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+
+            Button manualKeyBtn = InstrumentViews.makeOutlineButton(this, tokens, "Ввести вручную");
+            manualKeyBtn.setOnClickListener(v -> showManualGtKeyDialog());
+            actions.addView(manualKeyBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+
+            addWithBottomGap(panel, actions, 12);
+        }
+
+        // Выбор приборной палитры
+        TextView paletteLabel = new TextView(this);
+        paletteLabel.setText("Палитра прибора");
+        paletteLabel.setTextColor(tokens.textSecondary);
+        paletteLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        paletteLabel.setPadding(dp(2), 0, 0, dp(6));
+        panel.addView(paletteLabel);
+
+        FlowChipLayout paletteRow = new FlowChipLayout(this, dp(8), dp(8));
+        for (final AntiMacanConfig.GtTheme theme : AntiMacanConfig.GtTheme.values()) {
+            boolean locked = theme.requiresGt() && !gtUnlocked;
+            boolean selected = config.effectiveGtTheme(gtUnlocked) == theme;
+            String label = locked ? (theme.labelRu() + " [GT]") : theme.labelRu();
+            Button btn = selected
+                    ? InstrumentViews.makeAccentButton(this, tokens, label)
+                    : InstrumentViews.makeOutlineButton(this, tokens, label);
+            btn.setOnClickListener(v -> {
+                if (locked) {
+                    Toast.makeText(this, "Палитра «" + theme.labelRu() + "» доступна в GT Edition", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                config = config.withGtTheme(theme);
+                PrefsRepo.save(this, config);
+                rebuildUi();
+            });
+            paletteRow.addView(btn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        }
+        addWithBottomGap(panel, paletteRow, 10);
+
+        // Выбор стиля главной клавиши
+        TextView styleLabel = new TextView(this);
+        styleLabel.setText("Стиль главной клавиши");
+        styleLabel.setTextColor(tokens.textSecondary);
+        styleLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        styleLabel.setPadding(dp(2), 0, 0, dp(6));
+        panel.addView(styleLabel);
+
+        FlowChipLayout styleRow = new FlowChipLayout(this, dp(8), dp(8));
+        for (final AntiMacanConfig.RockerStyle style : AntiMacanConfig.RockerStyle.values()) {
+            boolean locked = style.requiresGt() && !gtUnlocked;
+            boolean selected = config.effectiveRockerStyle(gtUnlocked) == style;
+            String label = locked ? (style.labelRu() + " [GT]") : style.labelRu();
+            Button btn = selected
+                    ? InstrumentViews.makeAccentButton(this, tokens, label)
+                    : InstrumentViews.makeOutlineButton(this, tokens, label);
+            btn.setOnClickListener(v -> {
+                if (locked) {
+                    Toast.makeText(this, "Стиль «" + style.labelRu() + "» доступен в GT Edition", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                config = config.withRockerStyle(style);
+                PrefsRepo.save(this, config);
+                rebuildUi();
+            });
+            styleRow.addView(btn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        }
+        addWithBottomGap(panel, styleRow, gtUnlocked ? 10 : 0);
+
+        if (gtUnlocked) {
+            TextView badgeLabel = new TextView(this);
+            badgeLabel.setText("Шильдик на карточке итогов (например, модель авто)");
+            badgeLabel.setTextColor(tokens.textSecondary);
+            badgeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            badgeLabel.setPadding(dp(2), 0, 0, dp(6));
+            panel.addView(badgeLabel);
+
+            LinearLayout badgeRow = new LinearLayout(this);
+            badgeRow.setOrientation(LinearLayout.HORIZONTAL);
+            badgeInput = new EditText(this);
+            badgeInput.setHint("GT EDITION");
+            badgeInput.setText(config.getGtCustomBadge());
+            badgeInput.setTextColor(tokens.textPrimary);
+            badgeInput.setHintTextColor(tokens.textSecondary);
+            badgeInput.setSingleLine(true);
+            badgeInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            badgeInput.setPadding(dp(10), dp(8), dp(10), dp(8));
+            badgeInput.setBackground(InstrumentViews.roundedBox(this, tokens.inputBg, tokens.inputBorder, 9, 1));
+            LinearLayout.LayoutParams biLp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+            biLp.rightMargin = dp(8);
+            badgeRow.addView(badgeInput, biLp);
+
+            Button saveBadge = InstrumentViews.makeAccentButton(this, tokens, "Сохранить");
+            saveBadge.setOnClickListener(v -> {
+                String val = badgeInput.getText() != null ? badgeInput.getText().toString() : "";
+                config = config.withGtCustomBadge(val);
+                PrefsRepo.save(this, config);
+                Toast.makeText(this, "Шильдик на карточке обновлён", Toast.LENGTH_SHORT).show();
+                rebuildUi();
+            });
+            badgeRow.addView(saveBadge, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
+            panel.addView(badgeRow);
+        }
+
+        return panel;
+    }
+
+    private View buildPresetsPanel() {
+        LinearLayout panel = InstrumentViews.makePanel(this, tokens);
+        panel.addView(makeSectionTitle("Пресеты и свои профили"));
+
+        TextView desc = new TextView(this);
+        desc.setText("Быстрое переключение списков и фильтров версий. Сохраните текущий набор как свой пресет (до "
+                + ArtistPreset.MAX_CUSTOM_PRESETS + " профилей).");
+        desc.setTextColor(tokens.textSecondary);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        desc.setPadding(dp(2), 0, 0, dp(10));
+        panel.addView(desc);
+
+        FlowChipLayout builtInRow = new FlowChipLayout(this, dp(8), dp(8));
+        for (final ArtistPreset preset : ArtistPreset.builtInPresets()) {
+            boolean locked = preset.isRequiresGt() && !gtUnlocked;
+            boolean active = !locked && preset.getId().equals(config.getActivePresetId());
+            String label = locked ? (preset.getName() + " [GT]") : preset.getName();
+            Button b = active
+                    ? InstrumentViews.makeAccentButton(this, tokens, label)
+                    : InstrumentViews.makeOutlineButton(this, tokens, label);
+            b.setOnClickListener(v -> {
+                if (locked) {
+                    Toast.makeText(this, "Пресет «" + preset.getName() + "» доступен в GT Edition", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                config = config.applyPreset(preset);
+                PrefsRepo.save(this, config);
+                MediaWatchListenerService.triggerImmediateCheck();
+                Toast.makeText(this, "Применён пресет: " + preset.getName(), Toast.LENGTH_SHORT).show();
+                rebuildUi();
+            });
+            builtInRow.addView(b, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        }
+        addWithBottomGap(panel, builtInRow, 10);
+
+        List<ArtistPreset> custom = config.getCustomPresets();
+        if (!custom.isEmpty()) {
+            FlowChipLayout customRow = new FlowChipLayout(this, dp(8), dp(8));
+            for (final ArtistPreset preset : custom) {
+                LinearLayout chip = new LinearLayout(this);
+                chip.setOrientation(LinearLayout.HORIZONTAL);
+                chip.setGravity(Gravity.CENTER_VERTICAL);
+                boolean active = preset.getId().equals(config.getActivePresetId());
+                chip.setBackground(InstrumentViews.roundedBox(
+                        this, active ? tokens.chipEditBg : tokens.chipBg,
+                        active ? tokens.signalActive : tokens.chipBorder, 9, 1));
+                chip.setPadding(dp(10), dp(4), dp(6), dp(4));
+
+                Button apply = InstrumentViews.makeOutlineButton(this, tokens,
+                        preset.getName() + " (" + preset.getArtists().size() + ")");
+                apply.setBackground(null);
+                apply.setPadding(dp(2), 0, dp(6), 0);
+                apply.setOnClickListener(v -> {
+                    config = config.applyPreset(preset);
+                    PrefsRepo.save(this, config);
+                    MediaWatchListenerService.triggerImmediateCheck();
+                    Toast.makeText(this, "Применён свой пресет: " + preset.getName(), Toast.LENGTH_SHORT).show();
+                    rebuildUi();
+                });
+                chip.addView(apply, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
+
+                Button del = InstrumentViews.makeOutlineButton(this, tokens, "×");
+                del.setBackground(null);
+                del.setPadding(dp(6), 0, dp(4), 0);
+                del.setContentDescription("Удалить пресет " + preset.getName());
+                del.setOnClickListener(v -> {
+                    config = config.removeCustomPreset(preset.getId());
+                    PrefsRepo.save(this, config);
+                    rebuildUi();
+                });
+                chip.addView(del, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
+
+                customRow.addView(chip, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+            }
+            addWithBottomGap(panel, customRow, 10);
+        }
+
+        Button savePresetBtn = InstrumentViews.makeOutlineButton(this, tokens, "+ Сохранить текущий список как пресет");
+        savePresetBtn.setOnClickListener(v -> showSavePresetDialog());
+        panel.addView(savePresetBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        return panel;
+    }
+
+    private void showSavePresetDialog() {
+        final EditText input = new EditText(this);
+        input.setHint("Например: Семья, Без рэпа, Дорога");
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        int pad = dp(16);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setPadding(pad, dp(8), pad, 0);
+        wrap.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this)
+                .setTitle("Новый пресет")
+                .setView(wrap)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    String name = input.getText() != null ? input.getText().toString() : "";
+                    if (ArtistPreset.sanitizeName(name).isEmpty()) {
+                        Toast.makeText(this, "Введите название пресета", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    config = config.saveCurrentAsCustomPreset(name, System.currentTimeMillis());
+                    PrefsRepo.save(this, config);
+                    Toast.makeText(this, "Пресет «" + ArtistPreset.sanitizeName(name) + "» сохранён", Toast.LENGTH_SHORT).show();
+                    rebuildUi();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void showManualGtKeyDialog() {
+        final EditText input = new EditText(this);
+        input.setHint("AMGT1.…");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        int pad = dp(16);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setPadding(pad, dp(8), pad, 0);
+        wrap.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this)
+                .setTitle("Активация GT Edition")
+                .setView(wrap)
+                .setPositiveButton("Активировать", (d, w) -> applyGtKey(input.getText() != null ? input.getText().toString() : ""))
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void activateGtFromClipboard() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip()) {
+                ClipData clip = cm.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0) {
+                    CharSequence cs = clip.getItemAt(0).coerceToText(this);
+                    applyGtKey(cs != null ? cs.toString() : "");
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        Toast.makeText(this, "Буфер обмена пуст — скопируйте ключ AMGT1.…", Toast.LENGTH_SHORT).show();
+    }
+
+    private void openGtKeyFilePicker() {
+        try {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("text/*");
+            startActivityForResult(pick, REQ_PICK_GT_KEY_FILE);
+        } catch (Throwable ignored) {
+            Toast.makeText(this, "Файловый диалог недоступен — вставьте ключ вручную", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PICK_GT_KEY_FILE || resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        try (InputStream is = getContentResolver().openInputStream(uri)) {
+            if (is == null) {
+                Toast.makeText(this, "Не удалось прочитать файл ключа", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null && sb.length() < 1024) {
+                sb.append(line.trim());
+            }
+            applyGtKey(sb.toString());
+        } catch (Throwable ignored) {
+            Toast.makeText(this, "Ошибка чтения файла ключа", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void applyGtKey(String rawKey) {
+        String key = rawKey == null ? "" : rawKey.trim();
+        GtLicenseVerifier.VerificationResult res = GtLicenseVerifier.verifyForDevice(key, localDeviceCode);
+        if (!res.isValid()) {
+            Toast.makeText(this, res.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        config = config.withGtLicenseKey(key);
+        if (!res.getBadge().isEmpty() && config.getGtCustomBadge().isEmpty()) {
+            config = config.withGtCustomBadge(res.getBadge());
+        }
+        PrefsRepo.save(this, config);
+        Toast.makeText(this, "GT Edition активирован! Спасибо за поддержку.", Toast.LENGTH_LONG).show();
+        rebuildUi();
+    }
+
+    private void copyPlainText(String label, String text, String okToast) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText(label, text));
+                Toast.makeText(this, okToast, Toast.LENGTH_SHORT).show();
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        Toast.makeText(this, "Буфер обмена недоступен", Toast.LENGTH_SHORT).show();
+    }
+
+    private void openExternalUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable ignored) {
+            copyPlainText("GT Edition", url, "Браузер не найден — ссылка скопирована");
+        }
     }
 
     private TextView makeSectionTitle(String text) {

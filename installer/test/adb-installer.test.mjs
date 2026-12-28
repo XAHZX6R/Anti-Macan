@@ -195,9 +195,9 @@ test('сквозная установка APK по ADB-сессии (AUTH_SIGNAT
 });
 
 test('карточки подготовки автомобилей покрывают ключевые бренды и не пустые', () => {
-  assert.ok(CAR_GUIDES.length >= 6);
+  assert.ok(CAR_GUIDES.length >= 7);
   const ids = new Set(CAR_GUIDES.map((g) => g.id));
-  for (const required of ['changan', 'geely', 'haval', 'chery', 'ev', 'aftermarket']) {
+  for (const required of ['changan', 'geely', 'haval', 'chery', 'ev', 'aftermarket', 'tv']) {
     assert.ok(ids.has(required), `Отсутствует карточка марки ${required}`);
   }
   for (const g of CAR_GUIDES) {

@@ -38,13 +38,31 @@ public final class UiLayoutAdvisor {
         return w >= TABLET_MIN_WIDTH_DP && w > h;
     }
 
+    public static boolean isTelevision(boolean tvUiMode, boolean hasLeanbackFeature) {
+        return tvUiMode || hasLeanbackFeature;
+    }
+
     public static String autostartLabel(boolean carHeadUnit) {
+        return autostartLabel(carHeadUnit, false);
+    }
+
+    public static String autostartLabel(boolean carHeadUnit, boolean isTv) {
+        if (isTv) {
+            return "Автозапуск при включении ТВ и удержание в фоне";
+        }
         return carHeadUnit
                 ? "Автозапуск со стартом ГУ и удержание в фоне"
                 : "Автозагрузка после перезагрузки";
     }
 
     public static String hiddenSettingsButtonLabel(boolean carHeadUnit) {
+        return hiddenSettingsButtonLabel(carHeadUnit, false);
+    }
+
+    public static String hiddenSettingsButtonLabel(boolean carHeadUnit, boolean isTv) {
+        if (isTv) {
+            return "Меню скрыто на ТВ?";
+        }
         return carHeadUnit ? "Меню скрыто на ГУ?" : "Настройки скрыты?";
     }
 

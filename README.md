@@ -8,7 +8,7 @@
 [![Release](https://img.shields.io/github/v/release/XAHZX6R/Anti-Macan?style=flat-square&label=Release&color=FF5722)](https://github.com/XAHZX6R/Anti-Macan/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/XAHZX6R/Anti-Macan/ci.yml?branch=main&style=flat-square&label=Build%20%26%20Tests)](https://github.com/XAHZX6R/Anti-Macan/actions/workflows/ci.yml)
 [![Android](https://img.shields.io/badge/Android-8.0%E2%80%9315%20(API%2026%2B)-1A1C20?style=flat-square)](#установка-на-автомобиль-и-смартфон)
-[![APK](https://img.shields.io/badge/APK-~157%20KB-1A1C20?style=flat-square)](#сборка-из-исходников)
+[![APK](https://img.shields.io/badge/APK-~221%20KB-1A1C20?style=flat-square)](#сборка-из-исходников)
 [![Permissions](https://img.shields.io/badge/Network-0%20permissions-1A1C20?style=flat-square)](#приватность-и-безопасность)
 [![License: MIT](https://img.shields.io/badge/License-MIT-1A1C20?style=flat-square)](LICENSE)
 
@@ -18,22 +18,28 @@
 
 ---
 
-## Живые скриншоты (`v1.4.2`)
+## Живые скриншоты (`v1.5.0`)
 
-Настоящие снимки интерфейса из Android Emulator (`1920×720` ГУ и `1080×2340` смартфон) — без макетов и рендеров.
+Настоящие снимки интерфейса из Android Emulator (`1920×1080` Android TV, `1920×720` ГУ и `1080×2340` смартфон) — без макетов и рендеров.
+
+### Android TV / Яндекс ТВ (`1920×1080`) — тема `Карбон Gold` + `VU-метр` + фокус пульта
+![Интерфейс Анти-Макан GT Edition на Android TV 1920x1080](docs/screen-tv-gt.png)
 
 ### Автомагнитола / головное устройство (`1920×720`)
 ![Интерфейс Анти-Макан на экране автомагнитолы 1920x720](docs/screen-headunit.png)
 
-### Смартфон: пульт, карточка итогов для Stories/Telegram и раздел «Настройки и журнал»
+### Смартфон: пульт, карточки итогов (классика и GT Edition) и «Настройки и журнал»
 <table>
   <tr>
     <td width="50%" align="center"><img src="docs/screen-phone-light.png" alt="Анти-Макан на смартфоне — светлая тема" width="260"/><br/><sub>Пульт (день)</sub></td>
     <td width="50%" align="center"><img src="docs/screen-phone-dark.png" alt="Анти-Макан на смартфоне — тёмная тема" width="260"/><br/><sub>Пульт (ночь)</sub></td>
   </tr>
   <tr>
-    <td width="50%" align="center"><img src="docs/screen-share-card.png" alt="Анти-Макан — превью карточки итогов" width="260"/><br/><sub>Карточка итогов для Stories / Telegram</sub></td>
-    <td width="50%" align="center"><img src="docs/screen-settings-phone.png" alt="Анти-Макан — настройки и журнал" width="260"/><br/><sub>Настройки и журнал</sub></td>
+    <td width="50%" align="center"><img src="docs/screen-share-card.png" alt="Анти-Макан — карточка итогов (классика)" width="260"/><br/><sub>Карточка итогов (классика)</sub></td>
+    <td width="50%" align="center"><img src="docs/screen-share-card-gt.png" alt="Анти-Макан GT Edition — карточка итогов Карбон Gold" width="260"/><br/><sub>Карточка GT Edition (Карбон Gold)</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/screen-settings-phone.png" alt="Анти-Макан — настройки, GT Edition и пресеты" width="260"/><br/><sub>Настройки, GT Edition (код устройства) и пресеты</sub></td>
   </tr>
 </table>
 
@@ -57,7 +63,25 @@
 - **Фильтры версий треков** — `Sped Up / Nightcore`, `Slowed + Reverb`, `Remix / Ремиксы`, `Live`.
 - **Обмен списками кодом `ANTIMACAN1:...` и карточка итогов PNG (`1080×1350`)** — отправка списка и красивой статистики в Stories/Telegram через системный `ACTION_SEND` без интернета.
 - **Тихий щелчок реле (`32 мс`)** — опциональное звуковое подтверждение срабатывания (по умолчанию выключено).
-- **Честные цифры**: чистая Java без внешних библиотек, **~157 КБ APK**, `0` рекламы, `0` сетевых разрешений (`INTERNET` отсутствует в манифесте).
+- **Поддержка Android TV / Яндекс ТВ / Google TV** — один универсальный APK работает на автомагнитолах, смартфонах и телевизорах (`LEANBACK_LAUNCHER`, ТВ-баннер `320×180`, крупный `10-foot` фокус пульта ДУ).
+- **Встроенные и пользовательские пресеты** — быстрые профили списков и фильтров версий (можно сохранять до `12` собственных пресетов под семью, дорогу и др.).
+- **GT Edition (поддержка автора чаевыми, 1 ключ на 3 устройства)** — палитры `Карбон Gold`, `Кобальт Sport` и `Ламповый Hi-Fi`, стиль клавиши `Карбон GT` и `Студийный VU-метр`, готовые подборки и именной шильдик на карточке итогов.
+- **Честные цифры**: чистая Java без внешних библиотек, **~221 КБ APK**, `0` рекламы, `0` сетевых разрешений (`INTERNET` отсутствует в манифесте).
+
+---
+
+<a id="gt-edition"></a>
+## GT Edition (поддержка автора за чаевые)
+
+Базовый фильтр **«Анти-Макан» бесплатен навсегда**. Если приложение оказалось полезным, можно поддержать автора чаевыми и получить оффлайн-ключ **`AMGT1`**, который активирует **GT Edition сразу на 3 устройствах** (машина + телефон + ТВ):
+- **Темы:** `Карбон Gold`, `Кобальт Sport`, `Ламповый Hi-Fi`.
+- **Стили главной клавиши:** `Карбон GT` и `Студийный VU-метр`.
+- **Фирменные пресеты:** `Кальян & Чарты`, `Поп-радио стоп`, `Без ускорений и ремиксов`.
+- **Именная карточка итогов:** ваш шильдик (например, модель авто) и цвет выбранной темы.
+
+Как активировать: откройте **Настройки → GT Edition**, скопируйте код устройства (`AM-XXXX-XXXX`) и укажите его при отправке чаевых. Полученный ключ вставляется из буфера обмена, из текстового файла или вручную — без интернета и без регистрации.
+
+> Для публикации в RuStore (смартфоны + Android TV), AppGallery, GetApps и F-Droid подготовлен пакет [`store/STORE_LISTING_RU.md`](store/STORE_LISTING_RU.md) и ТВ-баннер [`docs/tv-banner-320x180.png`](docs/tv-banner-320x180.png).
 
 ---
 

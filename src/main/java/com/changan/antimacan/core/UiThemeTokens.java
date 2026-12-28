@@ -172,7 +172,7 @@ public final class UiThemeTokens {
                 0xFF5F5D58, // textSecondary (контраст >= 4.5 на #F7F6F2)
                 0xFFF4F2ED, // oledTextPrimary
                 0xFF9EA1A8, // oledTextMuted
-                0xFFE64A19, // signalActive
+                0xFFD04012, // signalActive (WCAG AA >= 4.5 с белым текстом)
                 0xFFFBE6DF, // signalActiveDim
                 0xFFFFFFFF, // onSignalText
                 0xFF9E5D00, // amberWarn
@@ -201,6 +201,98 @@ public final class UiThemeTokens {
 
     public static UiThemeTokens resolve(boolean dark) {
         return dark ? dark() : light();
+    }
+
+    public static UiThemeTokens resolve(boolean dark, AntiMacanConfig.GtTheme gtTheme) {
+        AntiMacanConfig.GtTheme effective = gtTheme != null ? gtTheme : AntiMacanConfig.GtTheme.BRAUN;
+        switch (effective) {
+            case CARBON_GOLD:
+                return dark ? carbonGoldDark() : carbonGoldLight();
+            case COBALT_SPORT:
+                return dark ? cobaltSportDark() : cobaltSportLight();
+            case TUBE_HIFI:
+                return dark ? tubeHifiDark() : tubeHifiLight();
+            default:
+                return resolve(dark);
+        }
+    }
+
+    public static UiThemeTokens carbonGoldDark() {
+        return new UiThemeTokens(
+                true,
+                0xFF0D0E11, 0xFF16181E, 0xFF2B2821, 0xFF0F1115, 0xFF39342A,
+                0xFF08090C, 0xFF29251D, 0xFFF5F1E6, 0xFFA7A091, 0xFFF5F1E6, 0xFF9E988B,
+                0xFFFFB300, 0xFF332609, 0xFF111214,
+                0xFFFFC107, 0xFF2A210D, 0xFF6B5318,
+                0xFF08090B, 0xFF1E2027, 0xFFFFB300, 0xFFF7F3E9, 0xFFBEB7A6,
+                0xFF15171C, 0xFF2C2F38, 0xFFD6D2C7, 0xFF8D887D,
+                0xFF1F2128, 0xFF3B362C, 0xFF302612, 0xFFFFB300,
+                0xFF202229, 0xFF3B362C, 0xFF27241D, 0xFFF5F1E6, 0xFFFFCA28);
+    }
+
+    public static UiThemeTokens carbonGoldLight() {
+        return new UiThemeTokens(
+                false,
+                0xFFECEAE3, 0xFFF8F6F0, 0xFFD8D2C4, 0xFFECE9E1, 0xFFC6BFA9,
+                0xFF141518, 0xFF2D2920, 0xFF161618, 0xFF5D574B, 0xFFF5F1E6, 0xFFA6A092,
+                0xFF9A6200, 0xFFF7EBD0, 0xFFFFFFFF,
+                0xFF8A5400, 0xFFFFF3DC, 0xFFD9A33E,
+                0xFFD7D2C6, 0xFF1D1F24, 0xFFB87700, 0xFFF5F1E6, 0xFFBDB6A6,
+                0xFFE4E0D6, 0xFFC0BAAC, 0xFF262628, 0xFF605B50,
+                0xFFEAE6DB, 0xFFCFC8B8, 0xFFF8EED6, 0xFF9A6200,
+                0xFFEAE6DB, 0xFFCFC8B8, 0xFF1D1F24, 0xFFF5F1E6, 0xFFFFCA28);
+    }
+
+    public static UiThemeTokens cobaltSportDark() {
+        return new UiThemeTokens(
+                true,
+                0xFF0B0F16, 0xFF131A24, 0xFF233246, 0xFF0D131C, 0xFF2C3E55,
+                0xFF070A0F, 0xFF1F2E42, 0xFFEDF4FC, 0xFF90A3B8, 0xFFEDF4FC, 0xFF8CA0B6,
+                0xFF00C2FF, 0xFF0A2A3B, 0xFF081018,
+                0xFFFFB020, 0xFF2B2110, 0xFF6B4D18,
+                0xFF070A0F, 0xFF182230, 0xFF00C2FF, 0xFFF0F7FF, 0xFFA8BDD4,
+                0xFF121923, 0xFF253244, 0xFFCDD8E6, 0xFF7D90A6,
+                0xFF192230, 0xFF2D3F56, 0xFF0F2A3A, 0xFF00C2FF,
+                0xFF1A2433, 0xFF2D3F56, 0xFF1B2738, 0xFFEDF4FC, 0xFF4CD6FF);
+    }
+
+    public static UiThemeTokens cobaltSportLight() {
+        return new UiThemeTokens(
+                false,
+                0xFFE6ECF3, 0xFFF5F8FC, 0xFFCBD5E3, 0xFFE8EEF6, 0xFFB8C6D8,
+                0xFF101620, 0xFF253348, 0xFF121821, 0xFF4E5E72, 0xFFEDF4FC, 0xFF96A7BC,
+                0xFF005EB8, 0xFFDCEBFA, 0xFFFFFFFF,
+                0xFF9E5D00, 0xFFFFF3DC, 0xFFDFA644,
+                0xFFD0D9E6, 0xFF141D29, 0xFF0077E6, 0xFFEDF4FC, 0xFFAABBD0,
+                0xFFDCE4EE, 0xFFB7C4D6, 0xFF202935, 0xFF536377,
+                0xFFE3EAF2, 0xFFC2CEE0, 0xFFDCEBFA, 0xFF005EB8,
+                0xFFE3EAF2, 0xFFC2CEE0, 0xFF141D29, 0xFFEDF4FC, 0xFF4CD6FF);
+    }
+
+    public static UiThemeTokens tubeHifiDark() {
+        return new UiThemeTokens(
+                true,
+                0xFF14100E, 0xFF1E1815, 0xFF362B24, 0xFF16110E, 0xFF42352D,
+                0xFF0C0908, 0xFF302620, 0xFFF7EFE6, 0xFFB2A192, 0xFFF7EFE6, 0xFFA89687,
+                0xFFFF7A2F, 0xFF3B2012, 0xFF14100E,
+                0xFFFFB74D, 0xFF2E2112, 0xFF6B4C20,
+                0xFF0D0A09, 0xFF28201C, 0xFFFF7A2F, 0xFFFAF2E9, 0xFFC5B3A4,
+                0xFF1B1512, 0xFF382D26, 0xFFD8CCC0, 0xFF98887A,
+                0xFF271F1B, 0xFF43362D, 0xFF3A2315, 0xFFFF7A2F,
+                0xFF28201C, 0xFF43362D, 0xFF2E241E, 0xFFF7EFE6, 0xFFFF9A5A);
+    }
+
+    public static UiThemeTokens tubeHifiLight() {
+        return new UiThemeTokens(
+                false,
+                0xFFEFE8E1, 0xFFFAF5F0, 0xFFDDD1C5, 0xFFEFE8E0, 0xFFCBBCAE,
+                0xFF1A1411, 0xFF362B24, 0xFF1B1512, 0xFF635449, 0xFFF7EFE6, 0xFFB1A092,
+                0xFFC24914, 0xFFF8E4DA, 0xFFFFFFFF,
+                0xFF9A5600, 0xFFFFF3DC, 0xFFDFA644,
+                0xFFDDD2C6, 0xFF241C18, 0xFFC24914, 0xFFF7EFE6, 0xFFC3B2A3,
+                0xFFE7DFD7, 0xFFC5B8AA, 0xFF2A211C, 0xFF64554A,
+                0xFFEDE5DC, 0xFFD0C3B6, 0xFFF8E4DA, 0xFFC24914,
+                0xFFEDE5DC, 0xFFD0C3B6, 0xFF241C18, 0xFFF7EFE6, 0xFFFF9A5A);
     }
 
     /**
