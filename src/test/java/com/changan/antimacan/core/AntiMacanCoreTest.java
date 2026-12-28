@@ -532,56 +532,85 @@ public final class AntiMacanCoreTest {
 
         AntiMacanConfig cfg = AntiMacanConfig.defaults()
                 .withGtTheme(AntiMacanConfig.GtTheme.CARBON_GOLD)
-                .withRockerStyle(AntiMacanConfig.RockerStyle.VU_METER)
+                .withRockerStyle(AntiMacanConfig.RockerStyle.TITAN_LINE)
                 .withGtCustomBadge("CHANGAN UNI-V");
         // Без валидной лицензии эффективно откатывается к классике
         assertEquals(AntiMacanConfig.GtTheme.BRAUN, cfg.effectiveGtTheme(false), "Без GT тема = BRAUN");
         assertEquals(AntiMacanConfig.RockerStyle.CLASSIC, cfg.effectiveRockerStyle(false), "Без GT клавиша = CLASSIC");
         // С активной лицензией применяются GT-настройки
         assertEquals(AntiMacanConfig.GtTheme.CARBON_GOLD, cfg.effectiveGtTheme(true), "С GT тема = CARBON_GOLD");
-        assertEquals(AntiMacanConfig.RockerStyle.VU_METER, cfg.effectiveRockerStyle(true), "С GT клавиша = VU_METER");
+        assertEquals(AntiMacanConfig.RockerStyle.TITAN_LINE, cfg.effectiveRockerStyle(true), "С GT клавиша = TITAN_LINE");
+        // Миграция устаревшего VU_METER -> TITAN_LINE
+        assertEquals(AntiMacanConfig.RockerStyle.TITAN_LINE,
+                AntiMacanConfig.RockerStyle.parse("VU_METER"), "Миграция VU_METER -> TITAN_LINE");
 
         AntiMacanConfig restored = AntiMacanConfig.fromMap(cfg.toMap());
         assertEquals(AntiMacanConfig.GtTheme.CARBON_GOLD, restored.getGtTheme(), "GtTheme сохранена");
-        assertEquals(AntiMacanConfig.RockerStyle.VU_METER, restored.getRockerStyle(), "RockerStyle сохранён");
+        assertEquals(AntiMacanConfig.RockerStyle.TITAN_LINE, restored.getRockerStyle(), "RockerStyle сохранён");
         assertEquals("CHANGAN UNI-V", restored.getGtCustomBadge(), "Шильдик сохранён");
     }
 
     private static void testPresetsAndCustomProfileLimit() {
         List<ArtistPreset> builtIn = ArtistPreset.builtInPresets();
-        assertTrue(builtIn.size() >= 4, "4 встроенных пресета");
-        assertEquals(false, builtIn.get(0).isRequiresGt(), "Базовый пресет бесплатный");
-        assertEquals(true, builtIn.get(1).isRequiresGt(), "GT-пресет помечен requiresGt");
+        assertEquals(4, builtIn.size(), "4 встроенных GT-пака");
+        assertEquals(18, builtIn.get(0).getArtists().size(), "В чарт-паке 18 артистов");
+        assertEquals(true, builtIn.get(0).isRequiresGt(), "GT-пак помечен requiresGt");
+        assertEquals(true, builtIn.get(3).isBlockSpedUp(), "Пак без ускорений включает Sped Up");
 
-        AntiMacanConfig cfg = AntiMacanConfig.defaults().applyPreset(builtIn.get(3));
-        assertEquals(true, cfg.isBlockSpedUp(), "Пресет включил Sped Up");
-        assertEquals(true, cfg.isBlockSlowed(), "Пресет включил Slowed");
-        assertEquals(true, cfg.isBlockRemix(), "Пресет включил Remix");
-        assertEquals("gt-pure-originals", cfg.getActivePresetId(), "Активный пресет сохранён");
+        // Сценарий владельца: личный список MACAN не затирается, включаем С девушкой + С родителями + GT-пак!
+        AntiMacanConfig cfg = AntiMacanConfig.defaults()
+                .addCustomPreset("С девушкой", Arrays.asList("FAKE_GIRL_1", "MACAN"), false, false, false, false, 1700000001000L, true, true)
+                .addCustomPreset("С родителями", Arrays.asList("FAKE_PARENTS_1", "FAKE_PARENTS_2"), false, false, true, false, 1700000002000L, true, true)
+                .togglePresetEnabled("gt-pure-originals", true);
 
-        // Сохранение пользовательских пресетов + кодирование с символами '|' и кириллицей
-        cfg = cfg.addArtist("FAKE_TEST_ARTIST")
-                .saveCurrentAsCustomPreset("Семья | Дорога", 1700000001000L);
-        assertEquals(1, cfg.getCustomPresets().size(), "1 пользовательский пресет");
-        String customId = cfg.getCustomPresets().get(0).getId();
+        // Личный список не затёрт!
+        assertEquals(Collections.singletonList("MACAN"), cfg.getBlockedArtists(), "Личный список не затирается пресетами");
+        assertEquals(2, cfg.getCustomPresets().size(), "2 пользовательских профиля");
+        assertEquals(3, cfg.effectiveEnabledPresets(true).size(), "В GT активны все 3 слоя одновременно");
+        List<String> mergedGt = cfg.effectiveBlockedArtists(true);
+        assertEquals(4, mergedGt.size(), "Объединение без дубликатов: MACAN, FAKE_GIRL_1, FAKE_PARENTS_1, FAKE_PARENTS_2");
+        assertEquals(true, cfg.effectiveBlockRemix(true), "Remix активен от пресета С родителями");
+        assertEquals(true, cfg.effectiveBlockSpedUp(true), "Sped Up активен от GT-пака");
 
-        AntiMacanConfig reloaded = AntiMacanConfig.fromMap(cfg.toMap());
-        assertEquals(1, reloaded.getCustomPresets().size(), "Свой пресет восстановлен после перезапуска");
-        assertEquals("Семья Дорога", reloaded.getCustomPresets().get(0).getName(), "Имя безопасно очищено");
-        assertEquals(true, reloaded.getCustomPresets().get(0).isBlockSpedUp(), "Флаги версий сохранены в пресете");
-        assertTrue(reloaded.getCustomPresets().get(0).getArtists().contains("FAKE_TEST_ARTIST"),
-                "Артист сохранён в пресете");
+        // В бесплатном режиме: GT-пак не подмешивается, активен максимум 1 свой профиль
+        assertEquals(1, cfg.effectiveEnabledPresets(false).size(), "Без GT активен 1 свой профиль");
+        assertEquals(2, cfg.effectiveBlockedArtists(false).size(), "Без GT: MACAN + 1-й свой профиль");
+        assertEquals(false, cfg.effectiveBlockSpedUp(false), "Без GT Sped Up от GT-пака не активен");
+
+        // Выключаем "С родителями" -> остаются MACAN + "С девушкой" + gt-pure-originals (Remix ещё true от GT-пака)
+        String parentsId = cfg.getCustomPresets().get(1).getId();
+        String girlId = cfg.getCustomPresets().get(0).getId();
+        AntiMacanConfig withoutParents = cfg.togglePresetEnabled(parentsId, true);
+        assertEquals(2, withoutParents.effectiveBlockedArtists(true).size(), "После выключения осталось 2 артиста");
+        assertEquals(true, withoutParents.effectiveBlockRemix(true), "Remix активен от gt-pure-originals");
+        AntiMacanConfig withoutPure = withoutParents.togglePresetEnabled("gt-pure-originals", true);
+        assertEquals(false, withoutPure.effectiveBlockRemix(true), "После выключения gt-pure-originals Remix = false");
+        assertEquals(false, withoutPure.effectiveBlockSpedUp(true), "После выключения gt-pure-originals Sped Up = false");
+
+        // Редактирование состава профиля сохраняет id и включённость
+        AntiMacanConfig edited = withoutParents.updateCustomPreset(
+                girlId, "С женой", Arrays.asList("FAKE_WIFE_1", "FAKE_WIFE_2"), true, false, false, false);
+        assertEquals("С женой", edited.getCustomPresets().get(0).getName(), "Имя профиля обновлено");
+        assertTrue(edited.effectiveBlockedArtists(true).contains("FAKE_WIFE_2"), "Новый артист из профиля активен");
+        assertEquals(true, edited.isPresetEnabled(girlId, true), "Состояние ВКЛ сохранилось при редактировании");
+
+        // Сохранение и восстановление из Map
+        AntiMacanConfig reloaded = AntiMacanConfig.fromMap(edited.toMap());
+        assertEquals(2, reloaded.getCustomPresets().size(), "Свои профили восстановлены");
+        assertEquals(2, reloaded.effectiveEnabledPresets(true).size(), "Активные слои восстановлены");
+        assertTrue(reloaded.effectiveBlockedArtists(true).contains("FAKE_WIFE_1"), "Эффективный список восстановлен");
 
         // Проверка лимита 12 пользовательских пресетов
         AntiMacanConfig many = reloaded;
-        for (int i = 2; i <= 15; i++) {
-            many = many.saveCurrentAsCustomPreset("Пресет " + i, 1700000001000L + i);
+        for (int i = 3; i <= 15; i++) {
+            many = many.saveCurrentAsCustomPreset("Пресет " + i, 1700000002000L + i);
         }
         assertEquals(ArtistPreset.MAX_CUSTOM_PRESETS, many.getCustomPresets().size(),
                 "Лимит пользовательских пресетов = 12");
 
-        AntiMacanConfig removed = reloaded.removeCustomPreset(customId);
-        assertEquals(0, removed.getCustomPresets().size(), "Удаление пользовательского пресета");
+        AntiMacanConfig removed = reloaded.removeCustomPreset(girlId);
+        assertEquals(1, removed.getCustomPresets().size(), "Удаление профиля");
+        assertEquals(false, removed.isPresetEnabled(girlId, true), "Удалённый профиль выключен");
     }
 
     private static void testTelevisionModeAdvisor() {

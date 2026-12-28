@@ -737,8 +737,9 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
     private List<String> unblockedCandidatesFromNowPlaying() {
         List<String> extracted = ArtistBlockMatcher.extractIndividualArtists(lastRawArtist, lastRawTitle);
         List<String> out = new ArrayList<>();
+        List<String> effective = config.effectiveBlockedArtists(gtUnlocked);
         for (String name : extracted) {
-            if (ArtistBlockMatcher.findMatchedArtist(config.getBlockedArtists(), name, "", "", "") == null) {
+            if (ArtistBlockMatcher.findMatchedArtist(effective, name, "", "", "") == null) {
                 out.add(name);
             }
         }
@@ -794,7 +795,19 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         headerRow.addView(blocklistCountView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button resetBtn = InstrumentViews.makeOutlineButton(this, tokens, "Сброс: MACAN");
+        List<ArtistPreset> activePresets = config.effectiveEnabledPresets(gtUnlocked);
+        String presetsBtnText = activePresets.isEmpty() ? "Пресеты" : ("Пресеты · " + activePresets.size());
+        Button presetsBtn = activePresets.isEmpty()
+                ? InstrumentViews.makeOutlineButton(this, tokens, presetsBtnText)
+                : InstrumentViews.makeAccentButton(this, tokens, presetsBtnText);
+        presetsBtn.setContentDescription("Открыть менеджер пресетов и профилей");
+        presetsBtn.setOnClickListener(v -> startActivity(new Intent(this, PresetsActivity.class)));
+        LinearLayout.LayoutParams prBtnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        prBtnLp.rightMargin = dp(6);
+        headerRow.addView(presetsBtn, prBtnLp);
+
+        Button resetBtn = InstrumentViews.makeOutlineButton(this, tokens, twoColumn ? "Сброс: MACAN" : "Сброс");
         resetBtn.setOnClickListener(v -> {
             editingIndex = -1;
             clearUndoBanner();
@@ -807,6 +820,30 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         headerRow.addView(resetBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
         panel.addView(headerRow);
+
+        if (!activePresets.isEmpty()) {
+            StringBuilder activeNames = new StringBuilder();
+            for (int i = 0; i < activePresets.size(); i++) {
+                if (i > 0) activeNames.append(", ");
+                activeNames.append(activePresets.get(i).getName());
+            }
+            TextView activeStrip = new TextView(this);
+            activeStrip.setText("Активны пресеты: " + activeNames);
+            activeStrip.setTextColor(tokens.signalActive);
+            activeStrip.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+            activeStrip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            activeStrip.setSingleLine(true);
+            activeStrip.setEllipsize(TextUtils.TruncateAt.END);
+            activeStrip.setPadding(dp(10), dp(7), dp(10), dp(7));
+            activeStrip.setBackground(InstrumentViews.roundedBox(this, tokens.chipEditBg, tokens.signalActive, 9, 1));
+            activeStrip.setClickable(true);
+            activeStrip.setFocusable(true);
+            activeStrip.setOnClickListener(v -> startActivity(new Intent(this, PresetsActivity.class)));
+            LinearLayout.LayoutParams asLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            asLp.topMargin = dp(10);
+            panel.addView(activeStrip, asLp);
+        }
 
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -873,12 +910,6 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         editHintView.setPadding(dp(2), dp(8), dp(2), dp(6));
         panel.addView(editHintView);
 
-        View presetsStrip = buildQuickPresetsRow();
-        LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        psLp.bottomMargin = dp(6);
-        panel.addView(presetsStrip, psLp);
-
         chipContainer = new FlowChipLayout(this, dp(8), dp(8));
         emptyListHint = new TextView(this);
         emptyListHint.setText("Блок-лист пуст — фильтр пропускает всю музыку. Добавьте исполнителя выше или нажмите «Сброс: MACAN».");
@@ -923,47 +954,6 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         panel.addView(promoBanner, pbLp);
 
         return panel;
-    }
-
-    private View buildQuickPresetsRow() {
-        FlowChipLayout row = new FlowChipLayout(this, dp(6), dp(6));
-        List<ArtistPreset> all = new ArrayList<>(ArtistPreset.builtInPresets());
-        all.addAll(config.getCustomPresets());
-        int shown = 0;
-        for (final ArtistPreset preset : all) {
-            if (shown >= 5) {
-                break;
-            }
-            boolean locked = preset.isRequiresGt() && !gtUnlocked;
-            boolean active = !locked && preset.getId().equals(config.getActivePresetId());
-            String label = locked ? (preset.getName() + " [GT]") : preset.getName();
-            Button b = active
-                    ? InstrumentViews.makeAccentButton(this, tokens, label)
-                    : InstrumentViews.makeOutlineButton(this, tokens, label);
-            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-            b.setPadding(dp(9), 0, dp(9), 0);
-            b.setOnClickListener(v -> {
-                if (locked) {
-                    Toast.makeText(this, "Пресет входит в GT Edition — откройте Настройки", Toast.LENGTH_SHORT).show();
-                    openSettings(false);
-                    return;
-                }
-                config = config.applyPreset(preset);
-                PrefsRepo.save(this, config);
-                editingIndex = -1;
-                MediaWatchListenerService.triggerImmediateCheck();
-                renderConfigState();
-                rebuildUi(null);
-            });
-            row.addView(b, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
-            shown++;
-        }
-        Button manageBtn = InstrumentViews.makeOutlineButton(this, tokens, "+ Пресеты");
-        manageBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-        manageBtn.setPadding(dp(9), 0, dp(9), 0);
-        manageBtn.setOnClickListener(v -> openSettings(false));
-        row.addView(manageBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
-        return row;
     }
 
     private LinearLayout buildCapabilitiesBanner() {
@@ -1215,7 +1205,7 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
         int remSec = config.remainingTempPauseSeconds(nowWall);
         String remText = String.format(Locale.ROOT, "%d:%02d", remSec / 60, remSec % 60);
 
-        List<String> artists = config.getBlockedArtists();
+        List<String> artists = config.effectiveBlockedArtists(gtUnlocked);
         String headline;
         String subtitle;
         String badge;
@@ -1236,8 +1226,8 @@ public final class MainActivity extends Activity implements MediaWatchListenerSe
             subtitle = "Нажмите клавишу, чтобы вернуть защиту сейчас";
             badge = "ТАЙМЕР";
         } else if (artists.isEmpty()
-                && !config.isBlockSpedUp() && !config.isBlockSlowed()
-                && !config.isBlockRemix() && !config.isBlockLive()) {
+                && !config.effectiveBlockSpedUp(gtUnlocked) && !config.effectiveBlockSlowed(gtUnlocked)
+                && !config.effectiveBlockRemix(gtUnlocked) && !config.effectiveBlockLive(gtUnlocked)) {
             headline = "СПИСОК ПУСТ";
             subtitle = "Добавьте исполнителя справа или сбросьте к MACAN";
             badge = "ОЖИДАНИЕ";

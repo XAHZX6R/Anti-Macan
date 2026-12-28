@@ -304,7 +304,7 @@ public final class StatsCardRenderer {
             drawReadyShieldContent(c, p, cfg, st);
         }
 
-        drawBottomWatermarkStamp(c, p, cfg.getBlockedArtists().size(), st);
+        drawBottomWatermarkStamp(c, p, cfg.effectiveBlockedArtists(st.gtActive).size(), st);
         return bmp;
     }
 
@@ -529,7 +529,7 @@ public final class StatsCardRenderer {
             p.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
             p.setColor(COLOR_INK);
             p.setTextSize(28f);
-            c.drawText("На страже против: " + ellipsize(joinTopArtists(cfg.getBlockedArtists(), 3), 25),
+            c.drawText("На страже против: " + ellipsize(joinTopArtists(cfg.effectiveBlockedArtists(st.gtActive), 3), 25),
                     summary.left + 38f, summary.top + 61f, p);
             drawRightBadge(c, p, summary, "БЛОК", false, st);
         }
@@ -568,7 +568,7 @@ public final class StatsCardRenderer {
 
         drawSectionEyebrow(c, p, "В ЧЁРНОМ СПИСКЕ ЭФИРА", 68f, 668f, st);
 
-        List<String> artists = cfg.getBlockedArtists();
+        List<String> artists = cfg.effectiveBlockedArtists(st.gtActive);
         float rowY = 724f;
         int rowsDrawn = 0;
 

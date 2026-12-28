@@ -60,19 +60,12 @@ public final class ArtistPreset {
     public static List<ArtistPreset> builtInPresets() {
         return Collections.unmodifiableList(Arrays.asList(
                 new ArtistPreset(
-                        BASE_PRESET_ID,
-                        "Базовый (MACAN)",
-                        Collections.singletonList("MACAN"),
-                        true,
-                        false,
-                        false,
-                        false,
-                        false,
-                        false),
-                new ArtistPreset(
                         "gt-charts",
-                        "Кальян & Чарты",
-                        Arrays.asList("MACAN", "Jakone", "A.V.G", "Xcho", "SCIRENA", "10AGE", "Ramil'", "HammAli & Navai"),
+                        "Кальян & Пацанский чарт",
+                        Arrays.asList(
+                                "MACAN", "Jakone", "A.V.G", "Xcho", "SCIRENA", "10AGE",
+                                "Ramil'", "HammAli & Navai", "ELMAN", "Andro", "Gafur", "Santiz",
+                                "NЮ", "Канги", "Bakr", "Janaga", "V $ X V PRiNCE", "Mona"),
                         true,
                         true,
                         false,
@@ -80,9 +73,25 @@ public final class ArtistPreset {
                         false,
                         false),
                 new ArtistPreset(
-                        "gt-pop-radio",
-                        "Поп-радио стоп",
-                        Arrays.asList("MACAN", "INSTASAMKA", "ANNA ASTI", "Егор Крид", "JONY", "Клава Кока"),
+                        "gt-pop-tiktok",
+                        "Попса & ТикТок-радио",
+                        Arrays.asList(
+                                "INSTASAMKA", "ANNA ASTI", "Егор Крид", "Клава Кока", "Ольга Бузова", "Филипп Киркоров",
+                                "Люся Чеботина", "Валя Карнавал", "Милана Хаметова", "DAVA", "Хабиб", "NILETTO",
+                                "GAYAZOV$ BROTHER$", "Artik & Asti", "Ханна", "Мари Краймбрери", "Zivert", "SHAMAN"),
+                        true,
+                        true,
+                        false,
+                        false,
+                        false,
+                        false),
+                new ArtistPreset(
+                        "gt-trap-new",
+                        "Трэп & Автотюн",
+                        Arrays.asList(
+                                "MORGENSHTERN", "OG Buda", "MAYOT", "SODA LUV", "Toxi$", "Big Baby Tape",
+                                "kizaru", "LOVV66", "163ONMYNECK", "Scally Milano", "uglystephan", "Платина",
+                                "Pharaoh", "GONE.Fludd", "Bushido Zho", "Heronwater", "Kai Angel", "9mice"),
                         true,
                         true,
                         false,
@@ -91,8 +100,8 @@ public final class ArtistPreset {
                         false),
                 new ArtistPreset(
                         "gt-pure-originals",
-                        "Без ускорений и ремиксов",
-                        Collections.singletonList("MACAN"),
+                        "Без Sped Up, Slowed и ремиксов",
+                        Collections.emptyList(),
                         true,
                         true,
                         true,
@@ -100,6 +109,29 @@ public final class ArtistPreset {
                         true,
                         false)
         ));
+    }
+
+    public ArtistPreset withUpdatedContent(
+            String newName,
+            List<String> newArtists,
+            boolean newBlockSpedUp,
+            boolean newBlockSlowed,
+            boolean newBlockRemix,
+            boolean newBlockLive) {
+        String safeName = sanitizeName(newName);
+        if (safeName.isEmpty()) {
+            safeName = this.name;
+        }
+        return new ArtistPreset(
+                this.id,
+                safeName,
+                newArtists,
+                this.builtIn,
+                this.requiresGt,
+                newBlockSpedUp,
+                newBlockSlowed,
+                newBlockRemix,
+                newBlockLive);
     }
 
     public static ArtistPreset createCustom(

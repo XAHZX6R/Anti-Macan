@@ -78,6 +78,7 @@ public final class MediaWatchListenerService extends NotificationListenerService
     }
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private String localDeviceCode = "";
     private final Map<MediaController, MediaController.Callback> attachedControllers = new HashMap<>();
     private final TrackSkipGuard skipGuard = new TrackSkipGuard();
 
@@ -144,6 +145,7 @@ public final class MediaWatchListenerService extends NotificationListenerService
         activeInstance = this;
         listenerComponent = new ComponentName(this, MediaWatchListenerService.class);
         sessionManager = (MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
+        localDeviceCode = DeviceIdHelper.getDeviceCode(this);
         AntiMacanBootService.syncAutostartState(this);
     }
 
@@ -309,11 +311,14 @@ public final class MediaWatchListenerService extends NotificationListenerService
             PrefsRepo.save(this, cfg);
         }
 
+        boolean gt = cfg.isGtUnlockedForDevice(localDeviceCode);
+        List<String> effectiveArtists = cfg.effectiveBlockedArtists(gt);
         String matchedArtist = ArtistBlockMatcher.findMatchedArtist(
-                cfg.getBlockedArtists(), artist, albumArtist, subtitle, title);
+                effectiveArtists, artist, albumArtist, subtitle, title);
         String matchedVersion = matchedArtist == null
                 ? TrackVersionFilter.findMatchedVersionLabel(
-                        cfg.isBlockSpedUp(), cfg.isBlockSlowed(), cfg.isBlockRemix(), cfg.isBlockLive(),
+                        cfg.effectiveBlockSpedUp(gt), cfg.effectiveBlockSlowed(gt),
+                        cfg.effectiveBlockRemix(gt), cfg.effectiveBlockLive(gt),
                         title, subtitle)
                 : null;
         String matched = matchedArtist != null ? matchedArtist : matchedVersion;

@@ -566,7 +566,7 @@ public final class SettingsActivity extends Activity {
         TextView info = new TextView(this);
         info.setText(gtUnlocked
                 ? "Спасибо за поддержку! Открыты все приборные темы, стили клавиши, пресеты и именной шильдик на карточке итогов."
-                : "Поддержите автора чаевыми — один ключ открывает GT Edition сразу на 3 устройствах (машина, телефон и ТВ): темы, VU-метр, готовые пресеты и свой шильдик.");
+                : "Поддержите автора чаевыми — один ключ открывает GT Edition сразу на 3 устройствах (машина, телефон и ТВ): темы, стиль клавиши, готовые подборки и свой шильдик.");
         info.setTextColor(tokens.textSecondary);
         info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         info.setPadding(dp(2), 0, 0, dp(10));
@@ -710,113 +710,30 @@ public final class SettingsActivity extends Activity {
 
     private View buildPresetsPanel() {
         LinearLayout panel = InstrumentViews.makePanel(this, tokens);
-        panel.addView(makeSectionTitle("Пресеты и свои профили"));
+        panel.addView(makeSectionTitle("Пресеты и профили"));
 
+        List<ArtistPreset> active = config.effectiveEnabledPresets(gtUnlocked);
         TextView desc = new TextView(this);
-        desc.setText("Быстрое переключение списков и фильтров версий. Сохраните текущий набор как свой пресет (до "
-                + ArtistPreset.MAX_CUSTOM_PRESETS + " профилей).");
+        if (active.isEmpty()) {
+            desc.setText("Сейчас активен только ваш личный список. В менеджере можно создать профили («С девушкой», «С родителями») и включать их поверх — хоть несколько сразу.");
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < active.size(); i++) {
+                if (i > 0) sb.append(", ");
+                sb.append(active.get(i).getName());
+            }
+            desc.setText("Активны пресеты (" + active.size() + "): " + sb
+                    + ". Всего под защитой: " + config.effectiveBlockedArtists(gtUnlocked).size() + " исп.");
+        }
         desc.setTextColor(tokens.textSecondary);
         desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         desc.setPadding(dp(2), 0, 0, dp(10));
         panel.addView(desc);
 
-        FlowChipLayout builtInRow = new FlowChipLayout(this, dp(8), dp(8));
-        for (final ArtistPreset preset : ArtistPreset.builtInPresets()) {
-            boolean locked = preset.isRequiresGt() && !gtUnlocked;
-            boolean active = !locked && preset.getId().equals(config.getActivePresetId());
-            String label = locked ? (preset.getName() + " [GT]") : preset.getName();
-            Button b = active
-                    ? InstrumentViews.makeAccentButton(this, tokens, label)
-                    : InstrumentViews.makeOutlineButton(this, tokens, label);
-            b.setOnClickListener(v -> {
-                if (locked) {
-                    Toast.makeText(this, "Пресет «" + preset.getName() + "» доступен в GT Edition", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                config = config.applyPreset(preset);
-                PrefsRepo.save(this, config);
-                MediaWatchListenerService.triggerImmediateCheck();
-                Toast.makeText(this, "Применён пресет: " + preset.getName(), Toast.LENGTH_SHORT).show();
-                rebuildUi();
-            });
-            builtInRow.addView(b, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
-        }
-        addWithBottomGap(panel, builtInRow, 10);
-
-        List<ArtistPreset> custom = config.getCustomPresets();
-        if (!custom.isEmpty()) {
-            FlowChipLayout customRow = new FlowChipLayout(this, dp(8), dp(8));
-            for (final ArtistPreset preset : custom) {
-                LinearLayout chip = new LinearLayout(this);
-                chip.setOrientation(LinearLayout.HORIZONTAL);
-                chip.setGravity(Gravity.CENTER_VERTICAL);
-                boolean active = preset.getId().equals(config.getActivePresetId());
-                chip.setBackground(InstrumentViews.roundedBox(
-                        this, active ? tokens.chipEditBg : tokens.chipBg,
-                        active ? tokens.signalActive : tokens.chipBorder, 9, 1));
-                chip.setPadding(dp(10), dp(4), dp(6), dp(4));
-
-                Button apply = InstrumentViews.makeOutlineButton(this, tokens,
-                        preset.getName() + " (" + preset.getArtists().size() + ")");
-                apply.setBackground(null);
-                apply.setPadding(dp(2), 0, dp(6), 0);
-                apply.setOnClickListener(v -> {
-                    config = config.applyPreset(preset);
-                    PrefsRepo.save(this, config);
-                    MediaWatchListenerService.triggerImmediateCheck();
-                    Toast.makeText(this, "Применён свой пресет: " + preset.getName(), Toast.LENGTH_SHORT).show();
-                    rebuildUi();
-                });
-                chip.addView(apply, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
-
-                Button del = InstrumentViews.makeOutlineButton(this, tokens, "×");
-                del.setBackground(null);
-                del.setPadding(dp(6), 0, dp(4), 0);
-                del.setContentDescription("Удалить пресет " + preset.getName());
-                del.setOnClickListener(v -> {
-                    config = config.removeCustomPreset(preset.getId());
-                    PrefsRepo.save(this, config);
-                    rebuildUi();
-                });
-                chip.addView(del, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
-
-                customRow.addView(chip, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
-            }
-            addWithBottomGap(panel, customRow, 10);
-        }
-
-        Button savePresetBtn = InstrumentViews.makeOutlineButton(this, tokens, "+ Сохранить текущий список как пресет");
-        savePresetBtn.setOnClickListener(v -> showSavePresetDialog());
-        panel.addView(savePresetBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        Button openMgr = InstrumentViews.makeAccentButton(this, tokens, "Открыть менеджер пресетов");
+        openMgr.setOnClickListener(v -> startActivity(new Intent(this, PresetsActivity.class)));
+        panel.addView(openMgr, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
         return panel;
-    }
-
-    private void showSavePresetDialog() {
-        final EditText input = new EditText(this);
-        input.setHint("Например: Семья, Без рэпа, Дорога");
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        int pad = dp(16);
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setPadding(pad, dp(8), pad, 0);
-        wrap.addView(input, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        new AlertDialog.Builder(this)
-                .setTitle("Новый пресет")
-                .setView(wrap)
-                .setPositiveButton("Сохранить", (d, w) -> {
-                    String name = input.getText() != null ? input.getText().toString() : "";
-                    if (ArtistPreset.sanitizeName(name).isEmpty()) {
-                        Toast.makeText(this, "Введите название пресета", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    config = config.saveCurrentAsCustomPreset(name, System.currentTimeMillis());
-                    PrefsRepo.save(this, config);
-                    Toast.makeText(this, "Пресет «" + ArtistPreset.sanitizeName(name) + "» сохранён", Toast.LENGTH_SHORT).show();
-                    rebuildUi();
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
     }
 
     private void showManualGtKeyDialog() {

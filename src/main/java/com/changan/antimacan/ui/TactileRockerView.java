@@ -237,19 +237,29 @@ public final class TactileRockerView extends View {
         paint.setColor(filterOn ? tokens.rockerFaceOn : tokens.rockerFaceOff);
         canvas.drawRoundRect(faceRect, faceRadius, faceRadius, paint);
 
-        // Текстура кованого карбона для стиля CARBON_GT
-        if (rockerStyle == AntiMacanConfig.RockerStyle.CARBON_GT) {
+        // Текстура металла: карбон для CARBON_GT, горизонтальный шлифованный титан для TITAN_LINE
+        if (rockerStyle == AntiMacanConfig.RockerStyle.CARBON_GT
+                || rockerStyle == AntiMacanConfig.RockerStyle.TITAN_LINE) {
             canvas.save();
             android.graphics.Path clip = new android.graphics.Path();
             clip.addRoundRect(faceRect, faceRadius, faceRadius, android.graphics.Path.Direction.CW);
             canvas.clipPath(clip);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(1.2f));
-            paint.setColor(filterOn ? 0x14FFFFFF : 0x0EFFFFFF);
-            float step = dp(11f);
-            float span = faceRect.height();
-            for (float x = faceRect.left - span; x < faceRect.right + span; x += step) {
-                canvas.drawLine(x, faceRect.bottom, x + span, faceRect.top, paint);
+            if (rockerStyle == AntiMacanConfig.RockerStyle.CARBON_GT) {
+                paint.setStrokeWidth(dp(1.2f));
+                paint.setColor(filterOn ? 0x14FFFFFF : 0x0EFFFFFF);
+                float step = dp(11f);
+                float span = faceRect.height();
+                for (float x = faceRect.left - span; x < faceRect.right + span; x += step) {
+                    canvas.drawLine(x, faceRect.bottom, x + span, faceRect.top, paint);
+                }
+            } else {
+                paint.setStrokeWidth(dp(1f));
+                paint.setColor(filterOn ? 0x0DFFFFFF : 0x08FFFFFF);
+                float stepY = dp(4f);
+                for (float y = faceRect.top + stepY; y < faceRect.bottom; y += stepY) {
+                    canvas.drawLine(faceRect.left, y, faceRect.right, y, paint);
+                }
             }
             paint.setStyle(Paint.Style.FILL);
             canvas.restore();
@@ -257,8 +267,8 @@ public final class TactileRockerView extends View {
 
         // Тонкая верхняя грань-блик
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(dp(rockerStyle == AntiMacanConfig.RockerStyle.CARBON_GT ? 1.5f : 1f));
-        paint.setColor(rockerStyle == AntiMacanConfig.RockerStyle.CARBON_GT && filterOn
+        paint.setStrokeWidth(dp(rockerStyle == AntiMacanConfig.RockerStyle.CLASSIC ? 1f : 1.5f));
+        paint.setColor(rockerStyle != AntiMacanConfig.RockerStyle.CLASSIC && filterOn
                 ? ((tokens.signalActive & 0x00FFFFFF) | 0x66000000)
                 : (filterOn ? 0x26FFFFFF : (tokens.dark ? 0x18FFFFFF : 0x38FFFFFF)));
         canvas.drawRoundRect(
@@ -269,6 +279,16 @@ public final class TactileRockerView extends View {
                 faceRadius - dp(0.5f),
                 faceRadius - dp(0.5f),
                 paint);
+
+        // Аккуратные анодированные точки крепления для TITAN_LINE
+        if (rockerStyle == AntiMacanConfig.RockerStyle.TITAN_LINE) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x30FFFFFF);
+            float r = dp(1.8f);
+            float inset = dp(12f);
+            canvas.drawCircle(faceRect.left + inset, faceRect.bottom - inset, r, paint);
+            canvas.drawCircle(faceRect.right - inset, faceRect.bottom - inset, r, paint);
+        }
 
         // 5. Верхняя строка клавиши: физическая LED-капсула + бейдж статуса
         float contentPadX = dp(compact ? 18f : 22f);
@@ -348,9 +368,9 @@ public final class TactileRockerView extends View {
         float subBaseline = headlineBaseline + hfm.descent - sfm.ascent + dp(compact ? 8f : 11f);
         canvas.drawText(fittedSub, faceRect.centerX(), subBaseline, textPaint);
 
-        // 8. Нижний приборный элемент: 3 риски (CLASSIC/CARBON_GT) или шкала студийного VU-метра (VU_METER)
-        if (rockerStyle == AntiMacanConfig.RockerStyle.VU_METER) {
-            drawVuMeterScale(canvas, faceRect, contentPadX, compact);
+        // 8. Нижний приборный элемент: 3 риски (CLASSIC/CARBON_GT) или световая линия торпедо (TITAN_LINE)
+        if (rockerStyle == AntiMacanConfig.RockerStyle.TITAN_LINE) {
+            drawSportLightBar(canvas, faceRect, compact);
         } else {
             float grooveW = dp(38f);
             float grooveH = dp(2.2f);
@@ -369,42 +389,22 @@ public final class TactileRockerView extends View {
         }
     }
 
-    private void drawVuMeterScale(Canvas canvas, RectF faceRect, float contentPadX, boolean compact) {
-        float scaleW = Math.min(dp(compact ? 200f : 260f), faceRect.width() - contentPadX * 2f);
-        float left = faceRect.centerX() - scaleW / 2f;
-        float right = left + scaleW;
-        float y = faceRect.bottom - dp(compact ? 18f : 22f);
-        String[] ticks = {"-20", "-10", "-3", "0", "+3"};
-        int segCount = 18;
-        float segGap = dp(3f);
-        float segW = (scaleW - segGap * (segCount - 1)) / segCount;
-        float segH = dp(4.5f);
-        int litCount = !filterOn ? 2 : (accessGranted ? 14 : 9);
+    private void drawSportLightBar(Canvas canvas, RectF faceRect, boolean compact) {
+        float barW = Math.min(dp(compact ? 180f : 230f), faceRect.width() * 0.56f);
+        float barH = dp(4.5f);
+        float left = faceRect.centerX() - barW / 2f;
+        float top = faceRect.bottom - dp(compact ? 18f : 22f);
 
         paint.setStyle(Paint.Style.FILL);
-        for (int i = 0; i < segCount; i++) {
-            float sx = left + i * (segW + segGap);
-            int c;
-            if (i < litCount) {
-                c = i >= 15 ? 0xFFFF3D00 : (i >= 11 ? tokens.signalActive : 0xFFD9D5CC);
-            } else {
-                c = 0x22FFFFFF;
-            }
-            paint.setColor(c);
-            canvas.drawRoundRect(sx, y - segH, sx + segW, y, dp(1.5f), dp(1.5f), paint);
+        if (filterOn) {
+            int barColor = accessGranted ? tokens.signalActive : tokens.amberWarn;
+            paint.setColor((barColor & 0x00FFFFFF) | 0x38000000);
+            canvas.drawRoundRect(left - dp(6f), top - dp(3f), left + barW + dp(6f), top + barH + dp(3f), dp(5.5f), dp(5.5f), paint);
+            paint.setColor(barColor);
+        } else {
+            paint.setColor(0x26FFFFFF);
         }
-
-        textPaint.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        textPaint.setTextSize(sp(8.5f));
-        textPaint.setTextAlign(Paint.Align.CENTER);
-        textPaint.setLetterSpacing(0.02f);
-        textPaint.setColor(filterOn ? 0xAAFFFFFF : 0x66FFFFFF);
-        for (int i = 0; i < ticks.length; i++) {
-            float tx = left + (scaleW * i) / (ticks.length - 1);
-            canvas.drawText(ticks[i], tx, y - segH - dp(4f), textPaint);
-        }
-        textPaint.setLetterSpacing(0f);
-        textPaint.setTextAlign(Paint.Align.LEFT);
+        canvas.drawRoundRect(left, top, left + barW, top + barH, barH / 2f, barH / 2f, paint);
     }
 
     private static String ellipsizeToWidth(String text, Paint p, float maxWidth) {
